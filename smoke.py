@@ -71,7 +71,8 @@ async def test():
     panel.channel = "A"
     panel.options[4].delete(0, "end")
     panel.options[4].insert(0, "1.5")
-    panel.reverse.invoke()
+    assert panel.reverse.instate(["readonly", "!disabled"])
+    panel.reverse.current(1)
     panel.read_params()
     assert panel.recovery == .5 and panel.sensitivity == 1
     panel.cooldown = 2

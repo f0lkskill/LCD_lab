@@ -40,11 +40,21 @@ class Panel:
         if sys.platform == "win32":
             import ctypes
             try:
-                ctypes.windll.user32.SetProcessDpiAwarenessContext(-4)
+                user32 = ctypes.windll.user32
+                if not user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+                    user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
             except AttributeError:
                 ctypes.windll.user32.SetProcessDPIAware()
         self.root = tk.Tk()
-        self.root.option_add("*Font", "{Microsoft YaHei UI} 10")
+        # 按实际屏幕密度取整到物理像素，标签与输入值共用同一字体。
+        pixels = round(self.root.winfo_fpixels("1i") * 15 / 96)
+        body = ("Microsoft YaHei UI", -pixels)
+        self.root.option_add("*Font", body)
+        self.root.option_add("*TCombobox*Listbox.font", body)
+        self.root.option_add("*TCombobox*Listbox.background", "#242424")
+        self.root.option_add("*TCombobox*Listbox.foreground", "#eeeeea")
+        self.root.option_add("*TCombobox*Listbox.selectBackground", "#ffeba1")
+        self.root.option_add("*TCombobox*Listbox.selectForeground", "#101010")
         self.root.option_add("*highlightThickness", 0)
         self.root.title("郊狼实验室")
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -64,10 +74,12 @@ class Panel:
         style = ttk.Style(self.root)
         style.theme_use("clam")
         style.configure(".", background="#101010", foreground="#eeeeea",
-                        font=("Microsoft YaHei UI", 10))
+                        font=body)
         style.configure("TCombobox", fieldbackground="#242424", background="#333333",
                         arrowcolor=gold, bordercolor="#484848", padding=5)
-        style.map("TCombobox", fieldbackground=[("disabled", "#202020")],
+        style.map("TCombobox", fieldbackground=[("disabled", "#202020"), ("readonly", "#242424")],
+                  selectbackground=[("readonly", "#242424")],
+                  selectforeground=[("readonly", "#eeeeea")],
                   foreground=[("disabled", "#bbbbbb")])
         style.configure("TButton", background=gold, foreground="black", padding=8,
                         borderwidth=0, font=("Microsoft YaHei UI", 10, "bold"))
@@ -79,7 +91,7 @@ class Panel:
         self.retry = 0
         self.root.configure(bg="#101010")
         style.configure("Card.TFrame", background="#1c1c1e")
-        style.configure("Card.TLabel", background="#1c1c1e", foreground="#d7d7d9")
+        style.configure("Card.TLabel", background="#1c1c1e", foreground="#eeeeea", font=body)
         style.configure("Head.TLabel", background="#1c1c1e", foreground=gold,
                         font=("Microsoft YaHei UI", 11, "bold"))
         style.configure("TCombobox", borderwidth=0, padding=8, bordercolor="#353538")
@@ -166,18 +178,20 @@ class Panel:
             parent = network if row <= 2 else params
             ttk.Label(parent, text=title, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 18))
             if row in (1, 3):
-                field = ttk.Combobox(parent, values=values, width=19)
+                field = ttk.Combobox(parent, values=values, width=19, font=body,
+                                     state="readonly" if row == 3 else "normal")
                 field.current(0)
             else:
-                field = ttk.Entry(parent, width=18)
+                field = ttk.Entry(parent, width=18, font=body)
                 field.insert(0, values[0])
             field.grid(row=row, column=1, pady=5, sticky="ew")
             self.options.append(field)
-        self.invert = tk.BooleanVar(value=False)
-        style.configure("Card.TCheckbutton", background="#1c1c1e", foreground=gold)
-        self.reverse = ttk.Checkbutton(params, text="取反恢复敏感度", variable=self.invert,
-                                       style="Card.TCheckbutton")
-        self.reverse.grid(row=7, columnspan=2, sticky="w", pady=(12, 0))
+        ttk.Label(params, text="取反恢复敏感度", style="Card.TLabel").grid(
+            row=7, column=0, sticky="w", padx=(0, 18))
+        self.reverse = ttk.Combobox(params, values=("关闭", "开启"), width=19,
+                                    font=body, state="readonly")
+        self.reverse.current(0)
+        self.reverse.grid(row=7, column=1, pady=5, sticky="ew")
         self.connect = ttk.Button(box, text="生成连接码", command=self.toggle)
         self.connect.grid(row=7, column=0, pady=12, sticky="ew", padx=(0, 6))
         self.arm = ttk.Button(box, text="开启联动", command=self.switch, state="disabled")
@@ -273,7 +287,7 @@ class Panel:
         self.sensitivity, recovery, self.cooldown = map(float, (sensitivity, recovery, cooldown))
         if not (0.1 <= self.sensitivity <= 2 and 0.1 <= recovery <= 2 and 0 <= self.cooldown <= 60):
             raise ValueError("电击和恢复敏感度 0.1–2，冷却 0–60 秒")
-        self.recovery = 2 - recovery if self.invert.get() else recovery
+        self.recovery = 2 - recovery if self.reverse.current() == 1 else recovery
         self.last = 0
 
     def draw(self, url):
@@ -317,7 +331,7 @@ class Panel:
             self.state_text.set(f"设置无效：{exc}")
             return
         for field in [*self.options, self.reverse]:
-            field.configure(state="disabled")
+            field.state(["disabled"])
         self.connect.configure(text="断开连接")
         self.debug_button.configure(state="disabled")
         self.task = asyncio.create_task(self.session(ip, port))
@@ -350,7 +364,7 @@ class Panel:
             self.arm.configure(state="disabled")
             self.connect.configure(text="生成连接码")
             for field in [*self.options, self.reverse]:
-                field.configure(state="normal")
+                field.state(["!disabled"])
 
     def toggle_debug(self):
         """调试与手机连接互斥，单独申请游戏观察钩。"""
@@ -369,7 +383,7 @@ class Panel:
             return
         self.debug = self.active = True
         for field in [*self.options, self.reverse]:
-            field.configure(state="disabled")
+            field.state(["disabled"])
         self.debug_button.configure(text="结束调试")
         self.connect.configure(text="结束调试", command=self.toggle_debug)
         self.arm.configure(text="模拟联动中")
@@ -386,7 +400,7 @@ class Panel:
             self.debug_button.configure(text="开启调试")
             self.connect.configure(text="生成连接码", command=self.toggle)
             for field in [*self.options, self.reverse]:
-                field.configure(state="normal")
+                field.state(["!disabled"])
             self.reset_canvas()
         if self.active:
             print("off", flush=True)
