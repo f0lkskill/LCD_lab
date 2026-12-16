@@ -8,6 +8,11 @@ from websockets.legacy.server import serve
 from websockets.exceptions import ConnectionClosed
 
 
+def fading_level(peak, elapsed):
+    """每秒扣除十个百分点，衰减速度与刷新率无关。"""
+    return max(0, peak - max(0, elapsed) * 10)
+
+
 def packet(kind, client, target, message):
     """编码手机协议的四个字段。"""
     return json.dumps(dict(type=kind, clientId=client, targetId=target, message=message),

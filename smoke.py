@@ -20,7 +20,7 @@ async def test():
     assert damage([enemy]) == 0
     records = []
     ally = dict(enemy, a=1, b=0, c=60)
-    assert damage([enemy, ally, dict(ally, c=10)], records.append) == 60
+    assert damage([enemy, ally, dict(ally, c=10)], records.append) == 70
     assert damage([dict(ally, id=34), dict(ally, c=-1), dict(ally, d=0)]) == 0
     assert any("非玩家" in line for line in records)
     game.battle.assert_not_called()
@@ -36,10 +36,17 @@ async def test():
     panel.request("poll")
     await panel.handle("35")
     assert panel.debug and panel.ready and panel.page == 0
-    assert panel.cooldown == 0 and panel.canvas.itemcget("level", "text") == "7%"
+    assert panel.cooldown == 0 and panel.cap == panel.full == 100 and panel.peak == 35
+    await asyncio.sleep(.2)
+    panel.root.update()
+    assert 0 < panel.display_level < 35
     panel.request("poll")
     await panel.handle("15")
-    assert panel.canvas.itemcget("level", "text") == "3%"
+    assert 35 < panel.peak <= 50
+    panel.peak_time -= 6
+    panel.request("poll")
+    await panel.handle("15")
+    assert panel.peak == 15
     assert not panel.client and not panel.task
     panel.stop()
     urls = []
@@ -69,8 +76,8 @@ async def test():
         panel.request("poll")
         await panel.handle("60")
         message = json.loads(await phone.recv())["message"]
-        assert panel.canvas.itemcget("level", "text") == "10%"
-        assert "pulse-A" in message and "0a0a0500" in message.lower(), message
+        assert panel.peak == 10
+        assert "pulse-A" in message and "0a070300" in message.lower(), message
         assert list(coefficient(message)) == [("A", 10)]
         panel.request("poll")
         await panel.handle("60")

@@ -10,6 +10,7 @@ from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).with_name("vendor.zip")))
 from websockets.legacy.client import connect
+from transport import fading_level
 
 
 def coefficient(message):
@@ -44,9 +45,34 @@ async def simulate(link, report=print):
                     report(f"{strftime('%H:%M:%S')}  {channel} 通道  当前反馈系数 {level}%")
 
 
+async def main():
+    """在同一行刷新模拟系数，新命中会替换上次动画。"""
+    current = None
+    def display(message):
+        nonlocal current
+        if not message.endswith("%"):
+            print(message)
+            return
+        prefix, value = message.rsplit(" ", 1)
+        current = prefix, float(value[:-1]), asyncio.get_running_loop().time()
+
+    link = input("请粘贴插件二维码链接：").strip()
+    task = asyncio.create_task(simulate(link, display))
+    while not task.done():
+        if current:
+            prefix, peak, start = current
+            level = round(fading_level(peak, asyncio.get_running_loop().time() - start), 1)
+            print(f"\r{prefix} {level:g}%      ", end="", flush=True)
+            if not level:
+                current = None
+        await asyncio.sleep(.03)
+    print()
+    await task
+
+
 if __name__ == "__main__":
     try:
-        asyncio.run(simulate(input("请粘贴插件二维码链接：").strip()))
+        asyncio.run(main())
     except KeyboardInterrupt:
         pass
     except Exception as exc:

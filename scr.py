@@ -40,7 +40,7 @@ def uninstall(host):
 
 def damage(events, log=lambda text: None):
     """按画面受击时的阵营判定，不等待模型层战场快照。"""
-    best = 0
+    total = 0
     for event in events:
         if event["id"] != EVENT:
             continue
@@ -54,10 +54,10 @@ def damage(events, log=lambda text: None):
         elif hp <= 0:
             log("跳过：未提供正伤害")
         else:
-            best = max(best, hp)
-    if best:
-        log(f"本批选取友方最大表现伤害 {best}")
-    return best
+            total += hp
+    if total:
+        log(f"本批友方表现伤害合计 {total}")
+    return total
 
 
 def observe(proc):

@@ -14,7 +14,7 @@ from tkinter import ttk
 
 sys.path.insert(0, str(Path(__file__).with_name("vendor.zip")))
 import qrcode
-from transport import Session
+from transport import Session, fading_level
 
 
 def local_ip():
@@ -23,10 +23,9 @@ def local_ip():
             if ipaddress.ip_address(ip).is_private and not ip.startswith("127.")]
 
 
-def pulse(hp, cap, full):
-    """按伤害线性缩放单帧波形，不更改手机的通道强度。"""
-    level = min(cap, max(1, round(hp * cap / full)))
-    return (20,) * 4, (level, level, level // 2, 0)
+def pulse(level):
+    """将当前系数编码为单帧递减波形。"""
+    return (20,) * 4, (level, round(level * 2 / 3), round(level / 3), 0)
 
 
 class Panel:
@@ -50,6 +49,9 @@ class Panel:
         self.active = self.ready = False
         self.pending = None
         self.last = 0
+        self.fade_job = None
+        self.peak = self.peak_time = 0
+        self.display_level = 0
         self.messages = queue.SimpleQueue()
         gold = "#ffeba1"
         self.logo = tk.PhotoImage(file=str(Path(__file__).with_name("icon.png")))
@@ -137,7 +139,17 @@ class Panel:
                               bg="#191919", fg="#eeeeea", font=("Microsoft YaHei UI", 10),
                               borderwidth=0, padx=10, pady=8, spacing3=5)
         self.output.tag_configure("time", foreground=gold)
-        scroll = ttk.Scrollbar(logs, command=self.output.yview)
+        style.layout("Log.Vertical.TScrollbar", [
+            ("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+                ("Vertical.Scrollbar.thumb", {"expand": True, "sticky": "nswe"})
+            ]})
+        ])
+        style.configure("Log.Vertical.TScrollbar", width=7, arrowsize=7, gripcount=0,
+                        troughcolor="#191919", background="#655f4d", borderwidth=0,
+                        bordercolor="#191919", lightcolor="#655f4d", darkcolor="#655f4d")
+        thumb = [("pressed", "#ffeba1"), ("active", "#bca976")]
+        style.map("Log.Vertical.TScrollbar", background=thumb, lightcolor=thumb, darkcolor=thumb)
+        scroll = ttk.Scrollbar(logs, command=self.output.yview, style="Log.Vertical.TScrollbar")
         self.output.configure(yscrollcommand=scroll.set)
         ttk.Button(logs, text="清空日志", command=self.clear_log).pack(side="bottom", pady=6)
         scroll.pack(side="right", fill="y")
@@ -146,8 +158,8 @@ class Panel:
         ips = local_ip()
         for row, (title, values) in enumerate([
             ("电脑局域网地址", ips or [""]), ("监听端口", ["9999"]),
-            ("反馈通道", ["A", "B"]), ("波形幅度上限（%）", ["10"]),
-            ("达到上限的表现伤害", ["50"]), ("冷却时间（秒）", ["0"]),
+            ("反馈通道", ["A", "B"]), ("波形幅度上限（%）", ["100"]),
+            ("达到上限的表现伤害", ["100"]), ("冷却时间（秒）", ["0"]),
         ], start=1):
             parent = network if row <= 2 else params
             ttk.Label(parent, text=title, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 18))
@@ -169,8 +181,6 @@ class Panel:
         self.reset_canvas()
         self.state_text = tk.StringVar(value="先用手机蓝牙连接设备，再生成二维码。")
         self.state_text.trace_add("write", lambda *_: self.log(self.state_text.get()))
-        self.status = ttk.Label(self.root, textvariable=self.state_text, wraplength=370, foreground=gold)
-        self.status.pack(pady=(0, 12))
         ttk.Button(self.root, text="立即停止并断开", command=self.stop, style="Stop.TButton").pack(
             fill="x", padx=16, pady=(0, 12))
         self.root.bind("<Escape>", self.stop)
@@ -195,7 +205,9 @@ class Panel:
 
     def reset_canvas(self):
         """未扫码时展示共感徽标。"""
+        self.cancel_fade()
         self.canvas.unbind("<Button-1>")
+        self.peak = 0
         self.canvas.configure(cursor="")
         self.canvas.delete("all")
         self.canvas.configure(bg="#101010")
@@ -208,19 +220,44 @@ class Panel:
         self.canvas.create_text(145, 222, text="手机与电脑需在同一局域网", fill="#aaaab2",
                                 font=("Microsoft YaHei UI", 9))
 
-    def meter(self, hp, level):
-        """展示最近一次有效反馈的波形系数，条形刻度相对于设置上限。"""
+    def cancel_fade(self):
+        """取消上一次受击的回落动画。"""
+        if self.fade_job is not None:
+            self.root.after_cancel(self.fade_job)
+            self.fade_job = None
+
+    def meter(self, hp, level, started=None):
+        """保留小数余量，只在显示和发送时取整。"""
+        self.cancel_fade()
+        self.peak = level
+        self.peak_time = time.monotonic() if started is None else started
+        initial = self.display_level
+        rise = min(.16, level / 40)
+        def update():
+            elapsed = time.monotonic() - self.peak_time
+            value = fading_level(level, elapsed)
+            # 仅对显示做缓出插值，计算与发送始终使用真实累计值。
+            progress = min(1, elapsed / rise) if rise else 1
+            self.display_level = value + (initial - value) * (1 - progress) ** 3
+            self.draw_meter(hp, self.display_level)
+            self.fade_job = self.root.after(15, update) if value else None
+        update()
+
+    def draw_meter(self, hp, level):
+        """条形刻度相对于设置上限。"""
         c = self.canvas
         c.delete("all")
         mode = "模拟连接" if self.debug else "手机已连接"
         c.create_text(145, 35, text=f"{mode}  ·  {self.channel} 通道", fill="#aaaab2")
-        c.create_text(145, 104, text=f"{level}%", fill="#ffeba1",
+        c.create_text(145, 104, text=f"{round(level, 1):g}%", fill="#ffeba1",
                       font=("Segoe UI", -66, "bold"), tags="level")
         c.create_text(145, 163, text="反馈系数", fill="#eeeeea")
         for i in range(32):
             x = 18 + i * 8
-            c.create_rectangle(x, 198, x+5, 216, width=0,
-                               fill="#ffeba1" if i*self.cap < level*32 else "#303034")
+            fill = min(1, max(0, level * 32 / self.cap - i))
+            color = "#" + "".join(f"{round(a + (b-a)*fill):02x}"
+                                 for a, b in zip((48, 48, 52), (255, 235, 161)))
+            c.create_rectangle(x, 198, x+5, 216, width=0, fill=color)
         c.create_text(145, 248, text=f"最近伤害 {hp}    ·    上限 {self.cap}%", fill="#aaaab2")
 
     def read_params(self):
@@ -424,16 +461,19 @@ class Panel:
             if now - self.last < self.cooldown:
                 self.log(f"跳过伤害 {hp}：冷却剩余 {self.cooldown-now+self.last:.2f} 秒")
                 return
-            frame = pulse(hp, self.cap, self.full)
+            remaining = fading_level(self.peak, now - self.peak_time)
+            increment = max(1, round(hp * self.cap / self.full))
+            total = min(self.cap, remaining + increment)
+            frame = pulse(round(total))
             self.last = now
             level = frame[1][0]
             if self.debug:
-                self.meter(hp, level)
+                self.meter(hp, total, now)
                 return
             try:
                 await asyncio.wait_for(self.client.send_frame(self.channel, frame), 0.5)
                 if self.active:
-                    self.meter(hp, level)
+                    self.meter(hp, total, now)
                     self.log(f"表现伤害 {hp} · 已发送至 {self.channel} 通道 · 幅度 {level}%")
             except Exception as exc:
                 self.stop()
@@ -450,7 +490,7 @@ class Panel:
                 self.request("on")
             if self.ready and self.pending is None:
                 self.request("poll")
-            await asyncio.sleep(0.02 if self.ready else 0.08)
+            await asyncio.sleep(0.016 if self.ready else 0.08)
         if self.task:
             await asyncio.gather(self.task, return_exceptions=True)
         self.root.destroy()
