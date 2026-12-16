@@ -32,7 +32,15 @@ class Panel:
     """连接和输出均为本次会话有效，断开后必须重新确认。"""
 
     def __init__(self):
+        if sys.platform == "win32":
+            import ctypes
+            try:
+                ctypes.windll.user32.SetProcessDpiAwarenessContext(-4)
+            except AttributeError:
+                ctypes.windll.user32.SetProcessDPIAware()
         self.root = tk.Tk()
+        self.root.option_add("*Font", "{Microsoft YaHei UI} 10")
+        self.root.option_add("*highlightThickness", 0)
         self.root.title("郊狼实验室")
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.running = True
@@ -69,30 +77,41 @@ class Panel:
         style.configure("TCombobox", borderwidth=0, padding=8, bordercolor="#353538")
         style.configure("TEntry", fieldbackground="#242424", foreground="white",
                         insertcolor=gold, bordercolor="#353538", padding=8)
-        style.configure("TNotebook", borderwidth=0, tabmargins=0)
-        style.configure("TNotebook.Tab", padding=(0, 0), background="#101010")
-        style.layout("TNotebook.Tab", [])
+        style.layout("TButton", [("Button.padding", {"sticky": "nswe", "children": [
+            ("Button.label", {"sticky": "nswe"})]})])
+        for name in ("TCombobox", "TEntry"):
+            style.configure(name, lightcolor="#242424", darkcolor="#242424",
+                            bordercolor="#242424", relief="flat", borderwidth=0)
+            style.map(name, bordercolor=[("focus", "#39372e")])
         nav = tk.Frame(self.root, bg="#202022", padx=4, pady=4)
         nav.pack(fill="x", padx=16, pady=(16, 0))
-        tabs = ttk.Notebook(self.root)
+        tabs = tk.Frame(self.root, bg="#101010", bd=0)
         tabs.pack(fill="both", expand=True)
+        tabs.columnconfigure(0, weight=1)
+        tabs.rowconfigure(0, weight=1)
         box = ttk.Frame(tabs, padding=16)
         box.columnconfigure(1, weight=1)
         logs = ttk.Frame(tabs, padding=16)
         settings = ttk.Frame(tabs, padding=16)
         buttons = []
+        pages = (box, logs, settings)
         def select(index):
-            tabs.select(index)
+            self.page = index
+            pages[index].tkraise()
             for n, button in enumerate(buttons):
                 button.configure(bg=gold if n == index else "#202022",
                                  fg="#101010" if n == index else "#bcbcc2")
         for index, (page, title) in enumerate([(box, "主页"), (logs, "运行日志"), (settings, "设置")]):
-            tabs.add(page)
+            page.grid(row=0, column=0, sticky="nsew")
             nav.columnconfigure(index, weight=1, uniform="页签")
             button = tk.Button(nav, text=title, command=lambda i=index: select(i),
                                font=("Microsoft YaHei UI", 10, "bold"), relief="flat",
                                bd=0, pady=9, cursor="hand2", activebackground=gold)
             button.grid(row=0, column=index, sticky="ew")
+            button.bind("<Enter>", lambda e, i=index: i != self.page and
+                        e.widget.configure(bg="#3b382e", fg=gold))
+            button.bind("<Leave>", lambda e, i=index: i != self.page and
+                        e.widget.configure(bg="#202022", fg="#bcbcc2"))
             buttons.append(button)
         select(0)
         self.select = select
@@ -106,7 +125,7 @@ class Panel:
         self.debug_button = ttk.Button(debug_card, text="开启调试", command=self.toggle_debug)
         self.debug_button.pack(side="right", padx=(10, 0))
         ttk.Label(debug_card, text="调试模式", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(debug_card, text="无需扫码，只记录受伤事件。", style="Card.TLabel").pack(anchor="w", pady=5)
+        ttk.Label(debug_card, text="模拟连接，预览系数，不发送波形。", style="Card.TLabel").pack(anchor="w", pady=5)
         params = ttk.Frame(settings, style="Card.TFrame", padding=16)
         params.pack(fill="x")
         params.columnconfigure(1, weight=1)
@@ -127,7 +146,7 @@ class Panel:
         for row, (title, values) in enumerate([
             ("电脑局域网地址", ips or [""]), ("监听端口", ["9999"]),
             ("反馈通道", ["A", "B"]), ("波形幅度上限（%）", ["10"]),
-            ("达到上限的表现伤害", ["50"]), ("冷却时间（秒）", ["2"]),
+            ("达到上限的表现伤害", ["50"]), ("冷却时间（秒）", ["0"]),
         ], start=1):
             parent = network if row <= 2 else params
             ttk.Label(parent, text=title, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 18))
@@ -143,7 +162,7 @@ class Panel:
         self.connect.grid(row=7, column=0, pady=12, sticky="ew", padx=(0, 6))
         self.arm = ttk.Button(box, text="开启联动", command=self.switch, state="disabled")
         self.arm.grid(row=7, column=1, sticky="ew")
-        self.canvas = tk.Canvas(box, width=290, height=290, bg="#101010", highlightthickness=0)
+        self.canvas = tk.Canvas(box, width=290, height=290, bg="#101010", bd=0, highlightthickness=0)
         self.canvas.grid(row=8, columnspan=2)
         self.preview = self.logo.subsample(5)
         self.reset_canvas()
@@ -177,15 +196,38 @@ class Panel:
         """未扫码时展示共感徽标。"""
         self.canvas.delete("all")
         self.canvas.configure(bg="#101010")
-        for x, dx in ((15, 1), (275, -1)):
-            for y, dy in ((15, 1), (275, -1)):
-                self.canvas.create_line(x + dx*28, y, x, y, x, y + dy*28,
-                                        fill="#766d4d", width=2)
+        if self.client or self.debug:
+            self.meter(0, 0)
+            return
         self.canvas.create_image(145, 115, image=self.preview)
-        self.canvas.create_text(145, 195, text="手机已绑定" if self.client else "等待生成连接码", fill="#ffeba1",
+        self.canvas.create_text(145, 195, text="等待生成连接码", fill="#ffeba1",
                                 font=("Microsoft YaHei UI", 11, "bold"))
-        self.canvas.create_text(145, 222, text="请保持手机网络连接" if self.client else "手机与电脑需在同一局域网", fill="#aaaab2",
+        self.canvas.create_text(145, 222, text="手机与电脑需在同一局域网", fill="#aaaab2",
                                 font=("Microsoft YaHei UI", 9))
+
+    def meter(self, hp, level):
+        """展示最近一次有效反馈的波形系数，条形刻度相对于设置上限。"""
+        c = self.canvas
+        c.delete("all")
+        mode = "模拟连接" if self.debug else "手机已连接"
+        c.create_text(145, 35, text=f"{mode}  ·  {self.channel.name} 通道", fill="#aaaab2")
+        c.create_text(145, 104, text=f"{level}%", fill="#ffeba1",
+                      font=("Segoe UI", -66, "bold"), tags="level")
+        c.create_text(145, 163, text="反馈系数", fill="#eeeeea")
+        for i in range(32):
+            x = 18 + i * 8
+            c.create_rectangle(x, 198, x+5, 216, width=0,
+                               fill="#ffeba1" if i*self.cap < level*32 else "#303034")
+        c.create_text(145, 248, text=f"最近伤害 {hp}    ·    上限 {self.cap}%", fill="#aaaab2")
+
+    def read_params(self):
+        """调试和实际连接共用同一套映射参数。"""
+        channel, cap, full, cooldown = [f.get().strip() for f in self.options[2:]]
+        self.channel = Channel[channel]
+        self.cap, self.full, self.cooldown = int(cap), int(full), float(cooldown)
+        if not (1 <= self.cap <= 100 and 1 <= self.full <= 9999 and 0 <= self.cooldown <= 60):
+            raise ValueError("幅度 1–100，伤害 1–9999，冷却 0–60 秒")
+        self.last = 0
 
     def draw(self, url):
         """直接绘制二维码，保留四周静区。"""
@@ -209,16 +251,14 @@ class Panel:
             self.stop()
             return
         try:
-            ip, port, channel, cap, full, cooldown = [f.get().strip() for f in self.options]
+            ip, port = [f.get().strip() for f in self.options[:2]]
             addr = ipaddress.IPv4Address(ip)
             if not addr.is_private or addr.is_unspecified or addr.is_loopback:
                 raise ValueError("请选择局域网地址")
             port = int(port)
-            self.channel = Channel[channel]
-            self.cap, self.full, self.cooldown = int(cap), int(full), float(cooldown)
-            if not (1024 <= port <= 65535 and 1 <= self.cap <= 100
-                    and 1 <= self.full <= 9999 and 1 <= self.cooldown <= 60):
-                raise ValueError("端口 1024–65535，幅度 1–100，伤害 1–9999，冷却 1–60 秒")
+            if not 1024 <= port <= 65535:
+                raise ValueError("端口 1024–65535")
+            self.read_params()
         except (KeyError, ValueError) as exc:
             self.state_text.set(f"设置无效：{exc}")
             return
@@ -269,22 +309,37 @@ class Panel:
         if self.pending is not None:
             self.state_text.set("等待上次查询结束，请稍后再试")
             return
+        try:
+            self.read_params()
+        except (KeyError, ValueError) as exc:
+            self.state_text.set(f"设置无效：{exc}")
+            return
         self.debug = self.active = True
+        for field in self.options:
+            field.configure(state="disabled")
         self.debug_button.configure(text="结束调试")
-        self.connect.configure(state="disabled")
-        self.select(1)
+        self.connect.configure(text="结束调试", command=self.toggle_debug)
+        self.arm.configure(text="模拟联动中")
+        self.reset_canvas()
+        self.select(0)
         self.state_text.set("调试模式 · 正在检查游戏宿主")
         self.request("on")
 
     def disarm(self):
         if self.debug:
+            self.last = 0
             self.debug = False
             self.retry = 0
             self.debug_button.configure(text="开启调试")
-            self.connect.configure(state="normal")
+            self.connect.configure(text="生成连接码", command=self.toggle)
+            for field in self.options:
+                field.configure(state="normal")
+            self.reset_canvas()
         if self.active:
             print("off", flush=True)
         self.active = self.ready = False
+        if self.client:
+            self.meter(0, 0)
         self.arm.configure(text="开启联动")
 
     def switch(self):
@@ -348,13 +403,10 @@ class Panel:
             self.state_text.set("观察钩注册失败" if message == "failed" else "游戏未就绪，请进入游戏后重新开启")
         elif message == "ready":
             self.ready = True
-            self.state_text.set("调试模式 · 正在监听表现层事件 761" if self.debug else "联动中 · 等待友方受击")
+            self.state_text.set("模拟连接 · 监听中" if self.debug else "联动中 · 等待友方受击")
         elif message.isdecimal() and int(message):
             now = time.monotonic()
             hp = int(message)
-            if self.debug:
-                self.state_text.set(f"调试模式 · 表现伤害 {hp} · 仅记录")
-                return
             if now - started > 1:
                 self.log(f"跳过伤害 {hp}：查询耗时 {now-started:.2f} 秒，已过期")
                 return
@@ -363,9 +415,15 @@ class Panel:
                 return
             frame = pulse(hp, self.cap, self.full)
             self.last = now
+            level = frame[1][0]
+            if self.debug:
+                self.meter(hp, level)
+                return
             try:
                 await asyncio.wait_for(self.client.add_pulses(self.channel, frame), 0.5)
-                self.state_text.set(f"表现伤害 {hp} · 已发送至 {self.channel.name} 通道 · 幅度 {frame[1][0]}%")
+                if self.active:
+                    self.meter(hp, level)
+                    self.log(f"表现伤害 {hp} · 已发送至 {self.channel.name} 通道 · 幅度 {level}%")
             except Exception as exc:
                 self.stop()
                 self.state_text.set(f"发送失败：{exc}")

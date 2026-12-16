@@ -36,7 +36,11 @@ async def test():
     await panel.handle("ready")
     panel.request("poll")
     await panel.handle("35")
-    assert panel.debug and panel.ready and "仅记录" in panel.state_text.get()
+    assert panel.debug and panel.ready and panel.page == 0
+    assert panel.cooldown == 0 and panel.canvas.itemcget("level", "text") == "7%"
+    panel.request("poll")
+    await panel.handle("15")
+    assert panel.canvas.itemcget("level", "text") == "3%"
     assert not panel.client and not panel.task
     panel.stop()
     urls = []
@@ -60,6 +64,7 @@ async def test():
         panel.request("poll")
         await panel.handle("60")
         message = json.loads(await phone.recv())["message"]
+        assert panel.canvas.itemcget("level", "text") == "10%"
         assert "pulse-A" in message and "0a0a0500" in message.lower(), message
         panel.request("poll")
         await panel.handle("60")
