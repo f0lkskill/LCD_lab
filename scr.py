@@ -6,46 +6,55 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+ADDON_NAME = ADDON_ARG["AddonName"]
+METHOD = "OnTakeHPDamageInBattle"
+EVENT = 761
 GAME = ADDON_ARG["Namespaces"].space("warp").game
 LOCK = threading.Lock()
 STOP = threading.Event()
 panel = None
 
 
+def install(host):
+    """按 7C072F46 的表现层布局，在命中时一次读取受击者和伤害。"""
+    # 独立登记，避免实时门面的后台同步覆盖表现层入口。
+    host.bind_owner(ADDON_NAME + ".view")
+    state = {"off": 0xD8, "deref": True}
+    host.hook("BattleUnitView", METHOD, argc=9, event=EVENT, actions=0, reads=[
+        {"arg": 0, "kind": "int", "off": [{"off": 0x120, "deref": False}], "out": 0},
+        {"arg": 0, "kind": "int", "off": [state, {"off": 0x54, "deref": False}], "out": 1},
+        {"arg": 3, "kind": "int", "out": 2},
+        {"arg": 0, "kind": "int", "off": [state, {"off": 0x30, "deref": False}], "out": 3},
+        {"arg": 0, "kind": "int", "off": [state, {"off": 0x3C, "deref": False}], "out": 4},
+    ])
+    return host.push(enabled=True)
+
+
+def uninstall(host):
+    """只撤销本插件登记的表现层入口。"""
+    host.configure(hooks=[h for h in host.hooks() if h.get("event_id") != EVENT])
+    return host.push()
+
+
 def damage(events, log=lambda text: None):
-    """按战斗实例查找罪人人格，同批命中只取最大生命伤害。"""
-    hits = {}
-    for event in events:
-        if event["id"] != 34:
-            continue
-        log(f"命中 34｜实例={event.get('a')} 最终伤害={event.get('b')} "
-            f"生命伤害={event.get('c')} 来源={event.get('d')} 动作={event.get('e')} "
-            f"攻击者={event.get('f')} 时机={event.get('g')} 时钟={event.get('tick')}")
-        if event["c"] > 0:
-            uid = event["a"]
-            hits[uid] = max(hits.get(uid, 0), event["c"])
-        else:
-            log("跳过：生命伤害非正")
-    battle = GAME.battle() if hits else None
+    """按画面受击时的阵营判定，不等待模型层战场快照。"""
     best = 0
-    for unit in battle or ():
-        uid = unit.id
-        if uid not in hits:
+    for event in events:
+        if event["id"] != EVENT:
             continue
-        hp = hits.pop(uid)
-        identity = unit.identity or 0
-        sinner, number = divmod(identity, 100)
-        if 101 <= sinner <= 112 and number and unit.id == uid:
-            best = max(best, hp)
-            log(f"通过：实例 {uid} 人格 {identity}，该单位最大伤害 {hp}")
+        uid, faction, hp = event["a"], event["b"], event["c"]
+        log(f"命中 {EVENT}｜实例={uid} 阵营={faction} 表现伤害={hp} "
+            f"视图生命={event['e']}/{event['d']} 时钟={event.get('tick')}")
+        if uid <= 0 or event["d"] <= 0:
+            log("跳过：实例或视图生命上限无效")
+        elif faction != 0:
+            log("跳过：非玩家阵营")
+        elif hp <= 0:
+            log("跳过：未提供正伤害")
         else:
-            log(f"跳过：实例 {uid} 人格 {identity} 不匹配或实例已变化")
-        if not hits:
-            break
-    for uid in hits:
-        log(f"跳过：战场未找到实例 {uid}")
+            best = max(best, hp)
     if best:
-        log(f"本批选取最大生命伤害 {best}")
+        log(f"本批选取友方最大表现伤害 {best}")
     return best
 
 
@@ -63,7 +72,7 @@ def observe(proc):
                 break
             if line.strip() == "off":
                 if active:
-                    result = GAME.clear_take_hp_damage()
+                    result = uninstall(host)
                     active = False
                     log(f"撤销观察钩：{result}")
             elif line.strip() == "on" and not active:
@@ -72,15 +81,17 @@ def observe(proc):
                     proc.stdin.write("waiting\n")
                 else:
                     host = GAME.live().host()
-                    log("宿主已就绪，注册 OnTryTakeHpDamage")
-                    result = GAME.watch_take_hp_damage()
+                    log(f"宿主已就绪，注册 BattleUnitView.{METHOD}")
+                    active = True
+                    result = install(host)
                     log(f"观察钩注册返回：{result}")
-                    if not result.get("ok"):
+                    if result != "已生效":
+                        uninstall(host)
+                        active = False
                         proc.stdin.write("failed\n")
                         proc.stdin.flush()
                         continue
-                    active = True
-                    log(f"清理历史事件 {len(host.events())} 条，开始监听事件 34")
+                    log(f"清理历史事件 {len(host.events())} 条，开始监听事件 {EVENT}")
                     proc.stdin.write("ready\n")
             elif line.strip() == "poll" and active:
                 proc.stdin.write(f"{damage(host.events(), log)}\n")
@@ -95,7 +106,7 @@ def observe(proc):
         if proc.poll() is None:
             proc.stdin.close()
         if active:
-            GAME.clear_take_hp_damage()
+            uninstall(host)
 
 
 def open_panel(*_):

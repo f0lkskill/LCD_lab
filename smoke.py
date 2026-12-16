@@ -3,7 +3,6 @@
 import asyncio
 import json
 import runpy
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import websockets
@@ -16,15 +15,16 @@ async def test():
     """验证敌方过滤、扫码绑定、波形上限、冷却及断开。"""
     namespaces = Mock()
     game = namespaces.space.return_value.game
-    game.battle.return_value = [SimpleNamespace(id=1, identity=10101),
-                                SimpleNamespace(id=2, identity=800123)]
     args = dict(Namespaces=namespaces, AddonName="LCD_lab", AddonManager=Mock())
     damage = runpy.run_path("scr.py", init_globals={"ADDON_ARG": args})["damage"]
-    enemy = dict(id=34, a=2, c=200)
+    enemy = dict(id=761, a=2, b=1, c=200, d=300, e=250)
     assert damage([enemy]) == 0
     records = []
-    assert damage([enemy, dict(id=34, a=1, c=60)], records.append) == 60
-    assert any("不匹配" in line for line in records)
+    ally = dict(enemy, a=1, b=0, c=60)
+    assert damage([enemy, ally, dict(ally, c=10)], records.append) == 60
+    assert damage([dict(ally, id=34), dict(ally, c=-1), dict(ally, d=0)]) == 0
+    assert any("非玩家" in line for line in records)
+    game.battle.assert_not_called()
     panel = Panel()
     panel.root.withdraw()
     panel.toggle_debug()
@@ -54,8 +54,8 @@ async def test():
         while not panel.client:
             await asyncio.sleep(.02)
         panel.switch()
-        await panel.handle('log "命中 34"')
-        assert panel.pending and "命中 34" in panel.output.get("1.0", "end")
+        await panel.handle('log "命中 761"')
+        assert panel.pending and "命中 761" in panel.output.get("1.0", "end")
         await panel.handle("ready")
         panel.request("poll")
         await panel.handle("60")

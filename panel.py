@@ -127,7 +127,7 @@ class Panel:
         for row, (title, values) in enumerate([
             ("电脑局域网地址", ips or [""]), ("监听端口", ["9999"]),
             ("反馈通道", ["A", "B"]), ("波形幅度上限（%）", ["10"]),
-            ("达到上限的生命伤害", ["50"]), ("冷却时间（秒）", ["2"]),
+            ("达到上限的表现伤害", ["50"]), ("冷却时间（秒）", ["2"]),
         ], start=1):
             parent = network if row <= 2 else params
             ttk.Label(parent, text=title, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 18))
@@ -348,12 +348,12 @@ class Panel:
             self.state_text.set("观察钩注册失败" if message == "failed" else "游戏未就绪，请进入游戏后重新开启")
         elif message == "ready":
             self.ready = True
-            self.state_text.set("调试模式 · 正在监听事件 34" if self.debug else "联动中 · 等待罪人受伤")
+            self.state_text.set("调试模式 · 正在监听表现层事件 761" if self.debug else "联动中 · 等待友方受击")
         elif message.isdecimal() and int(message):
             now = time.monotonic()
             hp = int(message)
             if self.debug:
-                self.state_text.set(f"调试模式 · 生命伤害 {hp} · 仅记录")
+                self.state_text.set(f"调试模式 · 表现伤害 {hp} · 仅记录")
                 return
             if now - started > 1:
                 self.log(f"跳过伤害 {hp}：查询耗时 {now-started:.2f} 秒，已过期")
@@ -365,7 +365,7 @@ class Panel:
             self.last = now
             try:
                 await asyncio.wait_for(self.client.add_pulses(self.channel, frame), 0.5)
-                self.state_text.set(f"生命伤害 {hp} · 已发送至 {self.channel.name} 通道 · 幅度 {frame[1][0]}%")
+                self.state_text.set(f"表现伤害 {hp} · 已发送至 {self.channel.name} 通道 · 幅度 {frame[1][0]}%")
             except Exception as exc:
                 self.stop()
                 self.state_text.set(f"发送失败：{exc}")
@@ -381,7 +381,7 @@ class Panel:
                 self.request("on")
             if self.ready and self.pending is None:
                 self.request("poll")
-            await asyncio.sleep(0.08)
+            await asyncio.sleep(0.02 if self.ready else 0.08)
         if self.task:
             await asyncio.gather(self.task, return_exceptions=True)
         self.root.destroy()
