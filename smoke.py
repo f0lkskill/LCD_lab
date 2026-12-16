@@ -20,6 +20,10 @@ async def test():
     plugin = runpy.run_path("scr.py", init_globals={"ADDON_ARG": args})
     assert manager.gamestart_funcs == [manager.register_run_func.call_args.args[1]]
     damage = plugin["damage"]
+    dead = dict(a=1, b=0, c=10101, d=1, e=0, f=0)
+    assert plugin["sinner_died"](dead)
+    for field in (dict(b=1), dict(c=800123), dict(d=0), dict(e=1), dict(f=256)):
+        assert not plugin["sinner_died"]({**dead, **field})
     assert feedback(0, 50, 1) == 50
     assert feedback(50, 50, 1) == feedback(0, 50, 2) == 75
     assert 100 - fading_level(100, 1, 1) > 20 - fading_level(20, 1, 1)
@@ -37,6 +41,8 @@ async def test():
     game.battle.assert_not_called()
     panel = Panel()
     panel.root.withdraw()
+    assert panel.penalty.current() == 0
+    panel.penalty.current(1)
     panel.toggle_debug()
     await panel.handle("waiting")
     assert panel.retry and panel.debug
@@ -44,6 +50,11 @@ async def test():
     assert not panel.retry
     panel.toggle_debug()
     await panel.handle("ready")
+    panel.request("poll")
+    await panel.handle("death:0")
+    assert panel.canvas.itemcget("level", "text") == "100%" and panel.peak == 0
+    panel.death_time = None
+    panel.meter(0)
     panel.request("poll")
     await panel.handle("35")
     assert panel.debug and panel.ready and panel.page == 0

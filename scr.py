@@ -11,13 +11,14 @@ ROOT = Path(__file__).resolve().parent
 ADDON_NAME = ADDON_ARG["AddonName"]
 METHOD = "OnTakeHPDamageInBattle"
 EVENT = 761
+DEATH = 762
 GAME = ADDON_ARG["Namespaces"].space("warp").game
 LOCK = threading.Lock()
 STOP = threading.Event()
 panel = None
 
 
-def install(host):
+def install(host, deaths=False):
     """按 7C072F46 的表现层布局，在命中时一次读取受击者和伤害。"""
     # 独立登记，避免实时门面的后台同步覆盖表现层入口。
     host.bind_owner(ADDON_NAME + ".view")
@@ -29,13 +30,29 @@ def install(host):
         {"arg": 0, "kind": "int", "off": [state, {"off": 0x30, "deref": False}], "out": 3},
         {"arg": 0, "kind": "int", "off": [state, {"off": 0x3C, "deref": False}], "out": 4},
     ])
+    if deaths:
+        view = {"off": 0x28, "deref": True}
+        model = {"off": 0x98, "deref": True}
+        paths = [[view, 0x120], [view, state, 0x54], [view, model, 0x74],
+                 [view, state, 0x10], [view, state, 0x1F], [view, state, 0x22]]
+        host.hook("BattleUnitViewAura", "OnDieView", argc=0, event=DEATH, actions=0,
+                  reads=[{"arg": 0, "kind": "int", "out": i,
+                          "off": [*path[:-1], {"off": path[-1], "deref": False}]}
+                         for i, path in enumerate(paths)])
     return host.push(enabled=True)
 
 
 def uninstall(host):
     """只撤销本插件登记的表现层入口。"""
-    host.configure(hooks=[h for h in host.hooks() if h.get("event_id") != EVENT])
+    host.configure(hooks=[h for h in host.hooks() if h.get("event_id") not in (EVENT, DEATH)])
     return host.push()
+
+
+def sinner_died(event):
+    """检查玩家罪人及死亡状态，按字节提取布尔字段，排除假死和撤退。"""
+    group, number = divmod(event["c"], 100)
+    return (event["a"] > 0 and event["b"] == 0 and 101 <= group <= 112 and number > 0
+            and event["d"] & 255 == 1 and not event["e"] & 255 and not event["f"] & 65535)
 
 
 def damage(events, log=lambda text: None):
@@ -77,7 +94,8 @@ def observe(proc):
                     result = uninstall(host)
                     active = False
                     log(f"撤销观察钩：{result}")
-            elif line.strip() == "on" and not active:
+            elif line.strip() in ("on", "on-death") and not active:
+                deaths = line.strip() == "on-death"
                 log("检查 WarpHook 注入宿主就绪状态")
                 if not GAME.wait_ready(1):
                     proc.stdin.write("waiting\n")
@@ -85,7 +103,7 @@ def observe(proc):
                     host = GAME.live().host()
                     log(f"宿主已就绪，注册 BattleUnitView.{METHOD}")
                     active = True
-                    result = install(host)
+                    result = install(host, deaths)
                     log(f"观察钩注册返回：{result}")
                     if result != "已生效":
                         uninstall(host)
@@ -96,7 +114,14 @@ def observe(proc):
                     log(f"清理历史事件 {len(host.events())} 条，开始监听事件 {EVENT}")
                     proc.stdin.write("ready\n")
             elif line.strip() == "poll" and active:
-                proc.stdin.write(f"{damage(host.events(), log)}\n")
+                events = host.events()
+                died = False
+                for event in events:
+                    if deaths and event["id"] == DEATH:
+                        accepted = sinner_died(event)
+                        log(f"命中 762｜实例={event['a']} 人格={event['c']} 罪人死亡={accepted}")
+                        died |= accepted
+                proc.stdin.write(f"{'death:' if died else ''}{damage(events, log)}\n")
             proc.stdin.flush()
     except Exception as exc:
         print(f"[郊狼实验室] 观察结束：{exc}")

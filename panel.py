@@ -165,7 +165,6 @@ class Panel:
         style.map("Log.Vertical.TScrollbar", background=thumb, lightcolor=thumb, darkcolor=thumb)
         scroll = ttk.Scrollbar(logs, command=self.output.yview, style="Log.Vertical.TScrollbar")
         self.output.configure(yscrollcommand=scroll.set)
-        ttk.Button(logs, text="清空日志", command=self.clear_log).pack(side="bottom", pady=6)
         scroll.pack(side="right", fill="y")
         self.output.pack(fill="both", expand=True)
         self.options = []
@@ -192,6 +191,14 @@ class Panel:
                                     font=body, state="readonly")
         self.reverse.current(0)
         self.reverse.grid(row=7, column=1, pady=5, sticky="ew")
+        ttk.Label(params, text="死亡惩罚", style="Card.TLabel").grid(
+            row=8, column=0, sticky="w", padx=(0, 18))
+        self.penalty = ttk.Combobox(params, values=("关闭", "开启"), width=19,
+                                   font=body, state="readonly")
+        self.penalty.current(0)
+        self.penalty.grid(row=8, column=1, pady=5, sticky="ew")
+        self.controls = [*self.options, self.reverse, self.penalty]
+        self.death_time = None
         self.connect = ttk.Button(box, text="生成连接码", command=self.toggle)
         self.connect.grid(row=7, column=0, pady=12, sticky="ew", padx=(0, 6))
         self.arm = ttk.Button(box, text="开启联动", command=self.switch, state="disabled")
@@ -205,11 +212,6 @@ class Panel:
         ttk.Button(self.root, text="立即停止并断开", command=self.stop, style="Stop.TButton").pack(
             fill="x", padx=16, pady=(0, 12))
         self.root.bind("<Escape>", self.stop)
-
-    def clear_log(self):
-        self.output.configure(state="normal")
-        self.output.delete("1.0", "end")
-        self.output.configure(state="disabled")
 
     def log(self, text):
         """限制日志长度，用户回看时不抢滚动位置。"""
@@ -261,8 +263,13 @@ class Panel:
             progress = min(1, elapsed / rise) if rise else 1
             smooth = progress * progress * (3 - 2 * progress)
             self.display_level = initial + (value - initial) * smooth
+            if self.death_time is not None:
+                overlay = fading_level(100, time.monotonic() - self.death_time, self.recovery)
+                self.display_level = max(self.display_level, overlay)
+                if not overlay:
+                    self.death_time = None
             self.draw_meter(self.display_level)
-            self.fade_job = self.root.after(15, update) if value else None
+            self.fade_job = self.root.after(15, update) if value or self.death_time is not None else None
         update()
 
     def draw_meter(self, level):
@@ -330,7 +337,7 @@ class Panel:
         except (KeyError, ValueError) as exc:
             self.state_text.set(f"设置无效：{exc}")
             return
-        for field in [*self.options, self.reverse]:
+        for field in self.controls:
             field.state(["disabled"])
         self.connect.configure(text="断开连接")
         self.debug_button.configure(state="disabled")
@@ -363,7 +370,7 @@ class Panel:
             self.reset_canvas()
             self.arm.configure(state="disabled")
             self.connect.configure(text="生成连接码")
-            for field in [*self.options, self.reverse]:
+            for field in self.controls:
                 field.state(["!disabled"])
 
     def toggle_debug(self):
@@ -382,7 +389,7 @@ class Panel:
             self.state_text.set(f"设置无效：{exc}")
             return
         self.debug = self.active = True
-        for field in [*self.options, self.reverse]:
+        for field in self.controls:
             field.state(["disabled"])
         self.debug_button.configure(text="结束调试")
         self.connect.configure(text="结束调试", command=self.toggle_debug)
@@ -393,13 +400,14 @@ class Panel:
         self.request("on")
 
     def disarm(self):
+        self.death_time = None
         if self.debug:
             self.last = 0
             self.debug = False
             self.retry = 0
             self.debug_button.configure(text="开启调试")
             self.connect.configure(text="生成连接码", command=self.toggle)
-            for field in [*self.options, self.reverse]:
+            for field in self.controls:
                 field.state(["!disabled"])
             self.reset_canvas()
         if self.active:
@@ -420,6 +428,8 @@ class Panel:
             self.request("on")
 
     def request(self, command):
+        if command == "on" and self.penalty.current() == 1:
+            command = "on-death"
         self.pending = time.monotonic()
         print(command, flush=True)
 
@@ -462,6 +472,14 @@ class Panel:
         started, self.pending = self.pending, None
         if not self.active or started is None:
             return
+        if message.startswith("death:"):
+            message = message[6:]
+            if self.penalty.current() == 1 and time.monotonic() - started <= 1:
+                self.death_time = time.monotonic()
+                self.meter(self.peak, self.peak_time)
+                self.log("罪人死亡 · 仪表升至 100%")
+                if self.client:
+                    await self.client.preview_death()
         if self.debug and message == "waiting":
             self.retry = time.monotonic() + 3
             self.state_text.set("调试模式 · 宿主未就绪，3 秒后重试")

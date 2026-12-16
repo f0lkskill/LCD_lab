@@ -27,6 +27,7 @@ class Session:
         self.recovery = recovery
         self.client = str(uuid4())
         self.phone = None
+        self.simulator = False
         self.bound = asyncio.Event()
         self.closed = asyncio.Event()
         self.url = ("https://www.dungeon-lab.com/app-download.php#DGLAB-SOCKET#"
@@ -49,6 +50,7 @@ class Session:
             self.phone, self.target = ws, target
             reply = packet("bind", self.client, target, "200")
             if request.get("lcdSimulator") is True:
+                self.simulator = True
                 reply = json.dumps({**json.loads(reply), "lcdRecovery": self.recovery})
             await ws.send(reply)
             self.bound.set()
@@ -70,6 +72,14 @@ class Session:
             if self.phone is ws:
                 self.closed.set()
                 self.bound.set()
+
+    async def preview_death(self):
+        """死亡提示仅发给模拟器，使用独立于设备波形的消息。"""
+        if self.simulator and not self.closed.is_set():
+            try:
+                await asyncio.wait_for(self.phone.send('{"type":"lcdDeath"}'), .5)
+            except (ConnectionClosed, asyncio.TimeoutError):
+                return
 
     async def send_frame(self, channel, frame):
         """发送单帧频率及幅度，不写入手机通道强度。"""
