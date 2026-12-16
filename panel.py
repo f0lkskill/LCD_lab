@@ -7,6 +7,7 @@ import socket
 import sys
 import threading
 import time
+from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 
@@ -39,34 +40,65 @@ class Panel:
         self.pending = None
         self.last = 0
         self.messages = queue.SimpleQueue()
-        box = ttk.Frame(self.root, padding=18)
+        gold = "#ffeba1"
+        self.logo = tk.PhotoImage(file=str(Path(__file__).with_name("icon.png")))
+        self.root.iconphoto(True, self.logo)
+        self.badge = self.logo.subsample(10)
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure(".", background="#101010", foreground="#eeeeea",
+                        font=("Microsoft YaHei UI", 10))
+        style.configure("TCombobox", fieldbackground="#242424", background="#333333",
+                        arrowcolor=gold, bordercolor="#484848", padding=5)
+        style.map("TCombobox", fieldbackground=[("disabled", "#202020")],
+                  foreground=[("disabled", "#bbbbbb")])
+        style.configure("TButton", background=gold, foreground="black", padding=8,
+                        borderwidth=0, font=("Microsoft YaHei UI", 10, "bold"))
+        style.map("TButton", background=[("disabled", "#303030"), ("active", "#fff5ce")],
+                  foreground=[("disabled", "#aaaaaa")])
+        style.configure("Stop.TButton", background="#352222", foreground="#ffb3a8")
+        style.map("Stop.TButton", background=[("active", "#542e2e")])
+        box = ttk.Frame(self.root, padding=20)
         box.pack()
+        ttk.Label(box, image=self.badge, compound="left", text="   罪人共感",
+                  foreground=gold, font=("Microsoft YaHei UI", 17, "bold")).grid(
+                      row=0, columnspan=2, sticky="w", pady=(0, 12))
         self.options = []
         ips = local_ip()
         for row, (title, values) in enumerate([
             ("电脑局域网地址", ips or [""]), ("监听端口", ["9999"]),
             ("反馈通道", ["A", "B"]), ("波形幅度上限（%）", ["10"]),
             ("达到上限的生命伤害", ["50"]), ("冷却时间（秒）", ["2"]),
-        ]):
+        ], start=1):
             ttk.Label(box, text=title).grid(row=row, column=0, sticky="w")
             field = ttk.Combobox(box, values=values, width=19)
             field.current(0)
             field.grid(row=row, column=1, pady=3)
             self.options.append(field)
         self.connect = ttk.Button(box, text="生成连接码", command=self.toggle)
-        self.connect.grid(row=6, column=0, pady=8)
+        self.connect.grid(row=7, column=0, pady=12, sticky="ew", padx=(0, 6))
         self.arm = ttk.Button(box, text="开启联动", command=self.switch, state="disabled")
-        self.arm.grid(row=6, column=1)
-        self.canvas = tk.Canvas(box, width=290, height=290, bg="white", highlightthickness=0)
-        self.canvas.grid(row=7, columnspan=2)
-        self.status = ttk.Label(box, text="先用手机蓝牙连接设备，再生成二维码。", wraplength=300)
-        self.status.grid(row=8, columnspan=2, pady=8)
-        ttk.Button(box, text="立即停止并断开", command=self.stop).grid(
-            row=9, columnspan=2, sticky="ew")
+        self.arm.grid(row=7, column=1, sticky="ew")
+        self.canvas = tk.Canvas(box, width=290, height=290, bg="#101010", highlightthickness=0)
+        self.canvas.grid(row=8, columnspan=2)
+        self.preview = self.logo.subsample(3)
+        self.reset_canvas()
+        self.status = ttk.Label(box, text="先用手机蓝牙连接设备，再生成二维码。", wraplength=300, foreground=gold)
+        self.status.grid(row=9, columnspan=2, pady=8)
+        ttk.Button(box, text="立即停止并断开", command=self.stop, style="Stop.TButton").grid(
+            row=10, columnspan=2, sticky="ew")
         self.root.bind("<Escape>", self.stop)
+
+    def reset_canvas(self):
+        """未扫码时展示共感徽标。"""
+        self.canvas.delete("all")
+        self.canvas.configure(bg="#101010")
+        self.canvas.create_image(145, 145, image=self.preview)
 
     def draw(self, url):
         """直接绘制二维码，保留四周静区。"""
+        self.canvas.delete("all")
+        self.canvas.configure(bg="white")
         code = qrcode.QRCode()
         code.add_data(url)
         matrix = code.get_matrix()
@@ -111,7 +143,7 @@ class Panel:
                 if await client.bind() != RetCode.SUCCESS:
                     raise RuntimeError("绑定失败")
                 self.client = client
-                self.canvas.delete("all")
+                self.reset_canvas()
                 self.arm.configure(state="normal")
                 self.status.configure(text="手机已绑定，联动未开启")
                 async for data in client.data_generator():
@@ -124,7 +156,7 @@ class Panel:
         finally:
             self.disarm()
             self.client = self.task = None
-            self.canvas.delete("all")
+            self.reset_canvas()
             self.arm.configure(state="disabled")
             self.connect.configure(text="生成连接码")
             for field in self.options:
