@@ -2,7 +2,7 @@
   "name": "郊狼实验室",
   "desc": "通过 WarpHook 观察友方表现层受击，点击运行打开郊狼扫码与联动面板。",
   "authors": {"FolkSkill": "https://space.bilibili.com/599331034"},
-  "version": "0.5.1",
+  "version": "0.6.0",
   "permanent": false,
   "requires": ["WarpHook"],
   "settings": {"enable": false}

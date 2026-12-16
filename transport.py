@@ -23,7 +23,8 @@ def packet(kind, client, target, message):
 class Session:
     """每次监听生成独立二维码，仅接受一个匹配的手机连接。"""
 
-    def __init__(self, ip, port):
+    def __init__(self, ip, port, recovery):
+        self.recovery = recovery
         self.client = str(uuid4())
         self.phone = None
         self.bound = asyncio.Event()
@@ -46,7 +47,10 @@ class Session:
                 await ws.close(1008, "绑定信息无效")
                 return
             self.phone, self.target = ws, target
-            await ws.send(packet("bind", self.client, target, "200"))
+            reply = packet("bind", self.client, target, "200")
+            if request.get("lcdSimulator") is True:
+                reply = json.dumps({**json.loads(reply), "lcdRecovery": self.recovery})
+            await ws.send(reply)
             self.bound.set()
             loop = asyncio.get_running_loop()
             heartbeat = loop.time() + 20

@@ -20,8 +20,8 @@ async def test():
     plugin = runpy.run_path("scr.py", init_globals={"ADDON_ARG": args})
     assert manager.gamestart_funcs == [manager.register_run_func.call_args.args[1]]
     damage = plugin["damage"]
-    assert feedback(0, 50, 100, 1) == 50
-    assert feedback(50, 50, 100, 1) == feedback(0, 50, 100, 2) == 75
+    assert feedback(0, 50, 1) == 50
+    assert feedback(50, 50, 1) == feedback(0, 50, 2) == 75
     assert 100 - fading_level(100, 1, 1) > 20 - fading_level(20, 1, 1)
     assert fading_level(60, 1, 2) < fading_level(60, 1, 1) < fading_level(60, 1, .1)
     assert fading_level(100, 1.5, 1) == 45
@@ -47,7 +47,8 @@ async def test():
     panel.request("poll")
     await panel.handle("35")
     assert panel.debug and panel.ready and panel.page == 0
-    assert panel.cooldown == 0 and panel.cap == 100 and panel.sensitivity == 1
+    assert panel.cooldown == 0 and panel.recovery == panel.sensitivity == 1
+    assert panel.reverse.instate(["disabled"])
     assert 38 < panel.peak < 39
     await asyncio.sleep(.2)
     panel.root.update()
@@ -68,7 +69,12 @@ async def test():
         urls.append(url)
     panel.draw = capture
     panel.channel = "A"
-    panel.cap, panel.sensitivity, panel.cooldown = 10, 1, 2
+    panel.options[4].delete(0, "end")
+    panel.options[4].insert(0, "1.5")
+    panel.reverse.invoke()
+    panel.read_params()
+    assert panel.recovery == .5 and panel.sensitivity == 1
+    panel.cooldown = 2
     task = panel.task = asyncio.create_task(panel.session("127.0.0.1", 19876))
     while not urls:
         if task.done():
@@ -78,7 +84,7 @@ async def test():
         target = json.loads(await phone.recv())["clientId"]
         await phone.send(json.dumps(dict(type="bind", clientId=urls[0].split("/")[-1],
                                          targetId=target, message="DGLAB")))
-        await phone.recv()
+        assert "lcdRecovery" not in json.loads(await phone.recv())
         while not panel.client:
             await asyncio.sleep(.02)
         panel.switch()
@@ -88,9 +94,9 @@ async def test():
         panel.request("poll")
         await panel.handle("60")
         message = json.loads(await phone.recv())["message"]
-        assert 5 < panel.peak < 6
-        assert "pulse-A" in message and "06040200" in message.lower(), message
-        assert list(coefficient(message)) == [("A", 6)]
+        assert 56 < panel.peak < 57
+        assert "pulse-A" in message and "38251300" in message.lower(), message
+        assert list(coefficient(message)) == [("A", 56)]
         panel.request("poll")
         await panel.handle("60")
         assert "冷却剩余" in panel.output.get("1.0", "end")
