@@ -28,6 +28,11 @@ def pulse(level):
     return (20,) * 4, (level, round(level * 2 / 3), round(level / 3), 0)
 
 
+def feedback(remaining, damage, cap, sensitivity):
+    """按剩余空间逐渐饱和，默认每五十点伤害填充一半余量。"""
+    return cap - (cap - remaining) * 2 ** (-damage * sensitivity / 50)
+
+
 class Panel:
     """连接和输出均为本次会话有效，断开后必须重新确认。"""
 
@@ -159,7 +164,7 @@ class Panel:
         for row, (title, values) in enumerate([
             ("电脑局域网地址", ips or [""]), ("监听端口", ["9999"]),
             ("反馈通道", ["A", "B"]), ("波形幅度上限（%）", ["100"]),
-            ("达到上限的表现伤害", ["100"]), ("冷却时间（秒）", ["0"]),
+            ("电击敏感度", ["1"]), ("冷却时间（秒）", ["0"]),
         ], start=1):
             parent = network if row <= 2 else params
             ttk.Label(parent, text=title, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 18))
@@ -171,6 +176,8 @@ class Panel:
                 field.insert(0, values[0])
             field.grid(row=row, column=1, pady=5, sticky="ew")
             self.options.append(field)
+        ttk.Label(params, text="敏感度 0.1–2，数值越大，同等伤害下系数越高。",
+                  style="Card.TLabel", wraplength=340).grid(row=7, columnspan=2, sticky="w", pady=(8, 0))
         self.connect = ttk.Button(box, text="生成连接码", command=self.toggle)
         self.connect.grid(row=7, column=0, pady=12, sticky="ew", padx=(0, 6))
         self.arm = ttk.Button(box, text="开启联动", command=self.switch, state="disabled")
@@ -232,13 +239,14 @@ class Panel:
         self.peak = level
         self.peak_time = time.monotonic() if started is None else started
         initial = self.display_level
-        rise = min(.16, level / 40)
+        rise = min(.55, level / 25)
         def update():
             elapsed = time.monotonic() - self.peak_time
             value = fading_level(level, elapsed)
             # 仅对显示做缓出插值，计算与发送始终使用真实累计值。
             progress = min(1, elapsed / rise) if rise else 1
-            self.display_level = value + (initial - value) * (1 - progress) ** 3
+            smooth = progress * progress * (3 - 2 * progress)
+            self.display_level = initial + (value - initial) * smooth
             self.draw_meter(hp, self.display_level)
             self.fade_job = self.root.after(15, update) if value else None
         update()
@@ -247,11 +255,8 @@ class Panel:
         """条形刻度相对于设置上限。"""
         c = self.canvas
         c.delete("all")
-        mode = "模拟连接" if self.debug else "手机已连接"
-        c.create_text(145, 35, text=f"{mode}  ·  {self.channel} 通道", fill="#aaaab2")
-        c.create_text(145, 104, text=f"{round(level, 1):g}%", fill="#ffeba1",
-                      font=("Segoe UI", -66, "bold"), tags="level")
-        c.create_text(145, 163, text="反馈系数", fill="#eeeeea")
+        c.create_text(145, 96, text=f"{round(level)}%", fill="#ffeba1",
+                      font=("Segoe UI", -104, "bold"), tags="level")
         for i in range(32):
             x = 18 + i * 8
             fill = min(1, max(0, level * 32 / self.cap - i))
@@ -262,13 +267,13 @@ class Panel:
 
     def read_params(self):
         """调试和实际连接共用同一套映射参数。"""
-        channel, cap, full, cooldown = [f.get().strip() for f in self.options[2:]]
+        channel, cap, sensitivity, cooldown = [f.get().strip() for f in self.options[2:]]
         if channel not in ("A", "B"):
             raise ValueError("通道请选择 A 或 B")
         self.channel = channel
-        self.cap, self.full, self.cooldown = int(cap), int(full), float(cooldown)
-        if not (1 <= self.cap <= 100 and 1 <= self.full <= 9999 and 0 <= self.cooldown <= 60):
-            raise ValueError("幅度 1–100，伤害 1–9999，冷却 0–60 秒")
+        self.cap, self.sensitivity, self.cooldown = int(cap), float(sensitivity), float(cooldown)
+        if not (1 <= self.cap <= 100 and 0.1 <= self.sensitivity <= 2 and 0 <= self.cooldown <= 60):
+            raise ValueError("幅度 1–100，敏感度 0.1–2，冷却 0–60 秒")
         self.last = 0
 
     def draw(self, url):
@@ -323,7 +328,7 @@ class Panel:
             client = Session(ip, port)
             async with client.server:
                 self.draw(client.url)
-                self.log(f"监听 {ip}:{port}，通道 {self.channel}，幅度上限 {self.cap}%，满幅伤害 {self.full}，冷却 {self.cooldown} 秒")
+                self.log(f"监听 {ip}:{port}，通道 {self.channel}，幅度上限 {self.cap}%，电击敏感度 {self.sensitivity}，冷却 {self.cooldown} 秒")
                 self.state_text.set("等待郊狼 App 扫码 · 点击二维码复制链接")
                 await client.bound.wait()
                 if client.closed.is_set():
@@ -462,12 +467,11 @@ class Panel:
                 self.log(f"跳过伤害 {hp}：冷却剩余 {self.cooldown-now+self.last:.2f} 秒")
                 return
             remaining = fading_level(self.peak, now - self.peak_time)
-            increment = max(1, round(hp * self.cap / self.full))
-            total = min(self.cap, remaining + increment)
+            total = feedback(remaining, hp, self.cap, self.sensitivity)
             frame = pulse(round(total))
             self.last = now
             level = frame[1][0]
-            if self.debug:
+            if self.debug or not level:
                 self.meter(hp, total, now)
                 return
             try:

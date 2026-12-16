@@ -148,3 +148,4 @@ disabled = deleted = on_unload
 ADDON_ARG["AddonManager"].register_run_func(
     ADDON_ARG["AddonName"], open_panel, "打开郊狼实验室"
 )
+ADDON_ARG["AddonManager"].gamestart_funcs.append(open_panel)

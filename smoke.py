@@ -5,7 +5,7 @@ import json
 import runpy
 from unittest.mock import Mock
 
-from panel import Panel
+from panel import Panel, feedback
 from simulator import coefficient
 import websockets
 
@@ -14,8 +14,13 @@ async def test():
     """验证敌方过滤、扫码绑定、波形上限、冷却及断开。"""
     namespaces = Mock()
     game = namespaces.space.return_value.game
-    args = dict(Namespaces=namespaces, AddonName="LCD_lab", AddonManager=Mock())
-    damage = runpy.run_path("scr.py", init_globals={"ADDON_ARG": args})["damage"]
+    manager = Mock(gamestart_funcs=[])
+    args = dict(Namespaces=namespaces, AddonName="LCD_lab", AddonManager=manager)
+    plugin = runpy.run_path("scr.py", init_globals={"ADDON_ARG": args})
+    assert manager.gamestart_funcs == [manager.register_run_func.call_args.args[1]]
+    damage = plugin["damage"]
+    assert feedback(0, 50, 100, 1) == 50
+    assert feedback(50, 50, 100, 1) == feedback(0, 50, 100, 2) == 75
     enemy = dict(id=761, a=2, b=1, c=200, d=300, e=250)
     assert damage([enemy]) == 0
     records = []
@@ -36,7 +41,8 @@ async def test():
     panel.request("poll")
     await panel.handle("35")
     assert panel.debug and panel.ready and panel.page == 0
-    assert panel.cooldown == 0 and panel.cap == panel.full == 100 and panel.peak == 35
+    assert panel.cooldown == 0 and panel.cap == 100 and panel.sensitivity == 1
+    assert 38 < panel.peak < 39
     await asyncio.sleep(.2)
     panel.root.update()
     assert 0 < panel.display_level < 35
@@ -46,7 +52,7 @@ async def test():
     panel.peak_time -= 6
     panel.request("poll")
     await panel.handle("15")
-    assert panel.peak == 15
+    assert 18 < panel.peak < 19
     assert not panel.client and not panel.task
     panel.stop()
     urls = []
@@ -56,7 +62,7 @@ async def test():
         urls.append(url)
     panel.draw = capture
     panel.channel = "A"
-    panel.cap, panel.full, panel.cooldown = 10, 50, 2
+    panel.cap, panel.sensitivity, panel.cooldown = 10, 1, 2
     task = panel.task = asyncio.create_task(panel.session("127.0.0.1", 19876))
     while not urls:
         if task.done():
@@ -76,9 +82,9 @@ async def test():
         panel.request("poll")
         await panel.handle("60")
         message = json.loads(await phone.recv())["message"]
-        assert panel.peak == 10
-        assert "pulse-A" in message and "0a070300" in message.lower(), message
-        assert list(coefficient(message)) == [("A", 10)]
+        assert 5 < panel.peak < 6
+        assert "pulse-A" in message and "06040200" in message.lower(), message
+        assert list(coefficient(message)) == [("A", 6)]
         panel.request("poll")
         await panel.handle("60")
         assert "冷却剩余" in panel.output.get("1.0", "end")
