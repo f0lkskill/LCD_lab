@@ -8,9 +8,10 @@ from websockets.legacy.server import serve
 from websockets.exceptions import ConnectionClosed
 
 
-def fading_level(peak, elapsed):
-    """每秒扣除十个百分点，衰减速度与刷新率无关。"""
-    return max(0, peak - max(0, elapsed) * 10)
+def fading_level(peak, elapsed, sensitivity):
+    """平移指数衰减：高位下降更快，低位缓降并在有限时间内归零。"""
+    exponent = -max(0, elapsed) * (1 + sensitivity) / 3
+    return max(0.0, (peak + 10) * 2 ** exponent - 10)
 
 
 def packet(kind, client, target, message):

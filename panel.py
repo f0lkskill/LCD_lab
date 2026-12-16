@@ -176,7 +176,7 @@ class Panel:
                 field.insert(0, values[0])
             field.grid(row=row, column=1, pady=5, sticky="ew")
             self.options.append(field)
-        ttk.Label(params, text="敏感度 0.1–2，数值越大，同等伤害下系数越高。",
+        ttk.Label(params, text="敏感度 0.1–2，越高则受击增长越快，回落也越快。",
                   style="Card.TLabel", wraplength=340).grid(row=7, columnspan=2, sticky="w", pady=(8, 0))
         self.connect = ttk.Button(box, text="生成连接码", command=self.toggle)
         self.connect.grid(row=7, column=0, pady=12, sticky="ew", padx=(0, 6))
@@ -242,7 +242,7 @@ class Panel:
         rise = min(.55, level / 25)
         def update():
             elapsed = time.monotonic() - self.peak_time
-            value = fading_level(level, elapsed)
+            value = fading_level(level, elapsed, self.sensitivity)
             # 仅对显示做缓出插值，计算与发送始终使用真实累计值。
             progress = min(1, elapsed / rise) if rise else 1
             smooth = progress * progress * (3 - 2 * progress)
@@ -466,7 +466,7 @@ class Panel:
             if now - self.last < self.cooldown:
                 self.log(f"跳过伤害 {hp}：冷却剩余 {self.cooldown-now+self.last:.2f} 秒")
                 return
-            remaining = fading_level(self.peak, now - self.peak_time)
+            remaining = fading_level(self.peak, now - self.peak_time, self.sensitivity)
             total = feedback(remaining, hp, self.cap, self.sensitivity)
             frame = pulse(round(total))
             self.last = now

@@ -57,11 +57,15 @@ async def main():
         current = prefix, float(value[:-1]), asyncio.get_running_loop().time()
 
     link = input("请粘贴插件二维码链接：").strip()
+    sensitivity = float(input("插件电击敏感度（回车默认 1）：").strip() or "1")
+    if not 0.1 <= sensitivity <= 2:
+        raise ValueError("电击敏感度应在 0.1 到 2 之间")
     task = asyncio.create_task(simulate(link, display))
     while not task.done():
         if current:
             prefix, peak, start = current
-            level = round(fading_level(peak, asyncio.get_running_loop().time() - start), 1)
+            elapsed = asyncio.get_running_loop().time() - start
+            level = round(fading_level(peak, elapsed, sensitivity), 1)
             print(f"\r{prefix} {level:g}%      ", end="", flush=True)
             if not level:
                 current = None

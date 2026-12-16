@@ -6,6 +6,7 @@ import runpy
 from unittest.mock import Mock
 
 from panel import Panel, feedback
+from transport import fading_level
 from simulator import coefficient
 import websockets
 
@@ -21,6 +22,11 @@ async def test():
     damage = plugin["damage"]
     assert feedback(0, 50, 100, 1) == 50
     assert feedback(50, 50, 100, 1) == feedback(0, 50, 100, 2) == 75
+    assert 100 - fading_level(100, 1, 1) > 20 - fading_level(20, 1, 1)
+    assert fading_level(60, 1, 2) < fading_level(60, 1, 1) < fading_level(60, 1, .1)
+    assert fading_level(100, 1.5, 1) == 45
+    assert fading_level(45, 1.5, 1) == fading_level(100, 3, 1)
+    assert fading_level(100, 10, .1) == 0
     enemy = dict(id=761, a=2, b=1, c=200, d=300, e=250)
     assert damage([enemy]) == 0
     records = []
