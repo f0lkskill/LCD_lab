@@ -27,6 +27,18 @@ async def test():
     assert any("不匹配" in line for line in records)
     panel = Panel()
     panel.root.withdraw()
+    panel.toggle_debug()
+    await panel.handle("waiting")
+    assert panel.retry and panel.debug
+    panel.stop()
+    assert not panel.retry
+    panel.toggle_debug()
+    await panel.handle("ready")
+    panel.request("poll")
+    await panel.handle("35")
+    assert panel.debug and panel.ready and "仅记录" in panel.state_text.get()
+    assert not panel.client and not panel.task
+    panel.stop()
     urls = []
     panel.draw = urls.append
     panel.channel = Channel.A
