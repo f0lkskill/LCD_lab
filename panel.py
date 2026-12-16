@@ -12,8 +12,9 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 
+sys.path.insert(0, str(Path(__file__).with_name("vendor.zip")))
 import qrcode
-from pydglab_ws import Channel, DGLabWSServer, RetCode
+from transport import Session
 
 
 def local_ip():
@@ -194,6 +195,8 @@ class Panel:
 
     def reset_canvas(self):
         """未扫码时展示共感徽标。"""
+        self.canvas.unbind("<Button-1>")
+        self.canvas.configure(cursor="")
         self.canvas.delete("all")
         self.canvas.configure(bg="#101010")
         if self.client or self.debug:
@@ -210,7 +213,7 @@ class Panel:
         c = self.canvas
         c.delete("all")
         mode = "模拟连接" if self.debug else "手机已连接"
-        c.create_text(145, 35, text=f"{mode}  ·  {self.channel.name} 通道", fill="#aaaab2")
+        c.create_text(145, 35, text=f"{mode}  ·  {self.channel} 通道", fill="#aaaab2")
         c.create_text(145, 104, text=f"{level}%", fill="#ffeba1",
                       font=("Segoe UI", -66, "bold"), tags="level")
         c.create_text(145, 163, text="反馈系数", fill="#eeeeea")
@@ -223,7 +226,9 @@ class Panel:
     def read_params(self):
         """调试和实际连接共用同一套映射参数。"""
         channel, cap, full, cooldown = [f.get().strip() for f in self.options[2:]]
-        self.channel = Channel[channel]
+        if channel not in ("A", "B"):
+            raise ValueError("通道请选择 A 或 B")
+        self.channel = channel
         self.cap, self.full, self.cooldown = int(cap), int(full), float(cooldown)
         if not (1 <= self.cap <= 100 and 1 <= self.full <= 9999 and 0 <= self.cooldown <= 60):
             raise ValueError("幅度 1–100，伤害 1–9999，冷却 0–60 秒")
@@ -231,6 +236,13 @@ class Panel:
 
     def draw(self, url):
         """直接绘制二维码，保留四周静区。"""
+        def copy_url(_):
+            self.root.clipboard_clear()
+            self.root.clipboard_append(url)
+            self.state_text.set("绑定链接已复制，请勿分享给他人")
+
+        self.canvas.configure(cursor="hand2")
+        self.canvas.bind("<Button-1>", copy_url)
         self.canvas.delete("all")
         self.canvas.configure(bg="white")
         code = qrcode.QRCode()
@@ -271,21 +283,20 @@ class Panel:
     async def session(self, ip, port):
         """仅绑定所选网卡，持续监听手机断开通知。"""
         try:
-            async with DGLabWSServer(ip, port, heartbeat_interval=20) as server:
-                client = server.new_local_client()
-                self.draw(client.get_qrcode(f"ws://{ip}:{port}"))
-                self.log(f"监听 {ip}:{port}，通道 {self.channel.name}，幅度上限 {self.cap}%，满幅伤害 {self.full}，冷却 {self.cooldown} 秒")
-                self.state_text.set("等待郊狼 App 扫码")
-                if await client.bind() != RetCode.SUCCESS:
+            client = Session(ip, port)
+            async with client.server:
+                self.draw(client.url)
+                self.log(f"监听 {ip}:{port}，通道 {self.channel}，幅度上限 {self.cap}%，满幅伤害 {self.full}，冷却 {self.cooldown} 秒")
+                self.state_text.set("等待郊狼 App 扫码 · 点击二维码复制链接")
+                await client.bound.wait()
+                if client.closed.is_set():
                     raise RuntimeError("绑定失败")
                 self.client = client
                 self.reset_canvas()
                 self.arm.configure(state="normal")
                 self.state_text.set("手机已绑定，联动未开启")
-                async for data in client.data_generator():
-                    if data == RetCode.CLIENT_DISCONNECTED:
-                        self.disarm()
-                        break
+                await client.closed.wait()
+                self.disarm()
             self.state_text.set("手机已断开")
         except Exception as exc:
             self.state_text.set(f"连接失败：{exc}")
@@ -420,10 +431,10 @@ class Panel:
                 self.meter(hp, level)
                 return
             try:
-                await asyncio.wait_for(self.client.add_pulses(self.channel, frame), 0.5)
+                await asyncio.wait_for(self.client.send_frame(self.channel, frame), 0.5)
                 if self.active:
                     self.meter(hp, level)
-                    self.log(f"表现伤害 {hp} · 已发送至 {self.channel.name} 通道 · 幅度 {level}%")
+                    self.log(f"表现伤害 {hp} · 已发送至 {self.channel} 通道 · 幅度 {level}%")
             except Exception as exc:
                 self.stop()
                 self.state_text.set(f"发送失败：{exc}")

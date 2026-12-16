@@ -5,10 +5,9 @@ import json
 import runpy
 from unittest.mock import Mock
 
-import websockets
-from pydglab_ws import Channel
-
 from panel import Panel
+from simulator import coefficient
+import websockets
 
 
 async def test():
@@ -44,11 +43,17 @@ async def test():
     assert not panel.client and not panel.task
     panel.stop()
     urls = []
-    panel.draw = urls.append
-    panel.channel = Channel.A
+    draw = panel.draw
+    def capture(url):
+        draw(url)
+        urls.append(url)
+    panel.draw = capture
+    panel.channel = "A"
     panel.cap, panel.full, panel.cooldown = 10, 50, 2
     task = panel.task = asyncio.create_task(panel.session("127.0.0.1", 19876))
     while not urls:
+        if task.done():
+            raise RuntimeError(panel.state_text.get())
         await asyncio.sleep(.02)
     async with websockets.connect("ws://127.0.0.1:19876") as phone:
         target = json.loads(await phone.recv())["clientId"]
@@ -66,6 +71,7 @@ async def test():
         message = json.loads(await phone.recv())["message"]
         assert panel.canvas.itemcget("level", "text") == "10%"
         assert "pulse-A" in message and "0a0a0500" in message.lower(), message
+        assert list(coefficient(message)) == [("A", 10)]
         panel.request("poll")
         await panel.handle("60")
         assert "冷却剩余" in panel.output.get("1.0", "end")

@@ -2,6 +2,8 @@
 
 import json
 import subprocess
+import shutil
+import sys
 import threading
 from pathlib import Path
 
@@ -110,7 +112,7 @@ def observe(proc):
 
 
 def open_panel(*_):
-    """复用已打开的窗口，依赖由插件自己的虚拟环境提供。"""
+    """复用窗口，普通启动器直接复用当前解释器。"""
     global panel
     with LOCK:
         if STOP.is_set():
@@ -119,13 +121,15 @@ def open_panel(*_):
             panel.stdin.write("show\n")
             panel.stdin.flush()
             return
-        python = ROOT / ".venv/Scripts/python.exe"
-        if not python.exists():
+        python = sys.executable
+        if getattr(sys, "frozen", False) or "__compiled__" in globals():
+            python = shutil.which("python.exe")
+        if not python:
             import ctypes
-            ctypes.windll.user32.MessageBoxW(0, "请按 README 安装面板依赖。", "郊狼实验室", 0)
+            ctypes.windll.user32.MessageBoxW(0, "需要带 Tk 的 Python 3.10 或以上版本。", "郊狼实验室", 0)
             return
         panel = subprocess.Popen(
-            [str(python), "-u", str(ROOT / "panel.py")],
+            [python, "-E", "-S", "-B", "-u", str(ROOT / "panel.py")],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )

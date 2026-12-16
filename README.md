@@ -2,7 +2,7 @@
 
 顶部 **主页** 管理地址和端口，**运行日志** 显示宿主检查、观察钩注册与撤销、表现层事件、阵营筛选、同批取最大值、冷却和波形发送结果。**设置** 管理调试模式、通道、幅度、满幅伤害和冷却。日志仅保留本次窗口最近 1000 条。
 
-### 无设备调试（0.3.0 测试版）
+### 无设备调试
 
 断开手机连接，进入 **设置 → 开启调试**，面板自动切到主页模拟连接。扫码绑定和模拟连接都在二维码区域显示最近一次有效反馈的波形系数，刻度相对于设置上限，不代表设备实际强度。宿主未就绪时每隔 3 秒重试。打开运行日志可查看「命中 761」及阵营筛选记录。调试期间不启动扫码服务、不发送波形。按 `Esc` 或点击底部停止按钮撤钩。调试同样会消耗共享事件队列。
 
@@ -11,16 +11,24 @@
 ## 安装
 
 1. 启用启动器的 WarpHook（按 1.0.26 开发）。关闭 DamageProbe 和其他直接消费 `host.events()` 的观察插件：读取会推进共享队列。
-2. 将仓库放到 `FaustLauncher\addons\LCD_lab`，确保 `scr.py` 与 `addon_info.json` 直接位于该目录。不要复制已有虚拟环境。
-3. 安装带 Tcl/Tk 的 Python 3.13，在插件目录执行：
+2. 将发布包解压到 `FaustLauncher\addons`，确保 `LCD_lab\scr.py` 与 `LCD_lab\addon_info.json` 同级。源码启动器复用当前 Python 解释器，需 Python 3.10 及以上且带 Tcl/Tk。冻结版启动器需系统路径中有可用的 `python.exe`。
+3. 无需创建插件虚拟环境或安装第三方依赖。面板从 `vendor.zip` 加载纯 Python 源码，不要解压该文件。
+
+## 源码开发与快速构建
+
+以下命令在仓库根目录运行。模拟器、测试及构建脚本只随源码提供。
 
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe smoke.py
+python -E -S -B smoke.py
+python build.py
+python build.py --deploy "D:\projects\python\MainProject\FaustLauncher"
 ```
 
-测试使用本机回环地址及模拟战场，不需要设备。面板独立运行，依赖不安装到启动器环境。
+普通构建离线生成 `dist/LCD_lab-版本号.zip`。可选的 `--deploy` 仅更新指定启动器的 `addons/LCD_lab`，保留启用设置。仅需更新内置源码时，在独立开发环境安装 `requirements.txt`，执行 `python build.py --vendor .venv\Lib\site-packages`。
+
+### 虚拟手机
+
+在插件主页生成连接码，点击二维码复制链接，运行 `python simulator.py` 并粘贴链接。绑定后在主页开启联动，终端将按收到的波形逐帧显示通道和系数。按 `Ctrl+C` 退出。模拟器占用手机连接，不需开启调试模式，也不连接真实设备。
 
 ## 连接与使用
 
@@ -36,4 +44,4 @@ py -3.13 -m venv .venv
 - `a` 为视图实例号，`b` 为阵营（0 玩家、1 敌方、2 未指定），`c` 为第三个参数，`d/e` 为视图生命上限和当前值。监听期目标轮询间隔 20 毫秒，不再扫描战场。逐条记录，同批只取友方最大正值。
 - 波形幅度为 `伤害 × 幅度上限 ÷ 满幅伤害`，取整后限制在 1 至上限。默认 50 点伤害达到 10%，每次一帧 100 毫秒，冷却默认 0 秒，可设为 0–60 秒。冷却期间不补发，单次查询超过 1 秒的结果丢弃。
 
-连接流程参考 [DGlabMC](https://github.com/ShirohaNya/DGlabMC)，协议由 [pydglab-ws](https://pypi.org/project/pydglab-ws/) 实现。
+连接流程参考 [DGlabMC](https://github.com/ShirohaNya/DGlabMC)。手机协议由 `transport.py` 实现。内置 `websockets 12.0` 与 `qrcode 8.2` 的纯 Python 源码，许可证位于 `vendor.zip` 对应包目录的 `LICENSE`。
