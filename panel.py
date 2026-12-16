@@ -197,6 +197,15 @@ class Panel:
                                    font=body, state="readonly")
         self.penalty.current(0)
         self.penalty.grid(row=8, column=1, pady=5, sticky="ew")
+        ttk.Label(params, text="窗口置顶", style="Card.TLabel").grid(
+            row=9, column=0, sticky="w", padx=(0, 18))
+        self.topmost = ttk.Combobox(params, values=("关闭", "开启"), width=19,
+                                    font=body, state="readonly")
+        self.topmost.current(1)
+        self.topmost.grid(row=9, column=1, pady=5, sticky="ew")
+        self.root.attributes("-topmost", True)
+        self.topmost.bind("<<ComboboxSelected>>", lambda _: self.root.attributes(
+            "-topmost", self.topmost.current() == 1))
         self.controls = [*self.options, self.reverse, self.penalty]
         self.death_time = None
         self.connect = ttk.Button(box, text="生成连接码", command=self.toggle)
