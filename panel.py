@@ -1,6 +1,7 @@
 """独立面板：在同一个事件循环内处理扫码、状态和有限时长的反馈。"""
 
 import asyncio
+import json
 import ipaddress
 import queue
 import socket
@@ -32,9 +33,10 @@ class Panel:
 
     def __init__(self):
         self.root = tk.Tk()
-        self.root.title("罪人共感  ·  郊狼 3.0")
+        self.root.title("郊狼实验室")
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.running = True
+        self.failed = False
         self.task = self.client = None
         self.active = self.ready = False
         self.pending = None
@@ -43,7 +45,6 @@ class Panel:
         gold = "#ffeba1"
         self.logo = tk.PhotoImage(file=str(Path(__file__).with_name("icon.png")))
         self.root.iconphoto(True, self.logo)
-        self.badge = self.logo.subsample(10)
         style = ttk.Style(self.root)
         style.theme_use("clam")
         style.configure(".", background="#101010", foreground="#eeeeea",
@@ -58,11 +59,26 @@ class Panel:
                   foreground=[("disabled", "#aaaaaa")])
         style.configure("Stop.TButton", background="#352222", foreground="#ffb3a8")
         style.map("Stop.TButton", background=[("active", "#542e2e")])
-        box = ttk.Frame(self.root, padding=20)
-        box.pack()
-        ttk.Label(box, image=self.badge, compound="left", text="   罪人共感",
-                  foreground=gold, font=("Microsoft YaHei UI", 17, "bold")).grid(
-                      row=0, columnspan=2, sticky="w", pady=(0, 12))
+        style.configure("TNotebook", borderwidth=0)
+        style.configure("TNotebook.Tab", padding=(25, 9), background="#242424")
+        style.map("TNotebook.Tab", background=[("selected", gold)],
+                  foreground=[("selected", "black")])
+        tabs = ttk.Notebook(self.root)
+        tabs.pack(fill="both", expand=True)
+        box = ttk.Frame(tabs, padding=16)
+        box.columnconfigure(1, weight=1)
+        logs = ttk.Frame(tabs, padding=12)
+        tabs.add(box, text="主页")
+        tabs.add(logs, text="运行日志")
+        self.output = tk.Text(logs, width=44, height=12, wrap="char", state="disabled",
+                              bg="#191919", fg="#eeeeea", font=("Microsoft YaHei UI", 10),
+                              borderwidth=0, padx=10, pady=8, spacing3=5)
+        self.output.tag_configure("time", foreground=gold)
+        scroll = ttk.Scrollbar(logs, command=self.output.yview)
+        self.output.configure(yscrollcommand=scroll.set)
+        ttk.Button(logs, text="清空日志", command=self.clear_log).pack(side="bottom", pady=6)
+        scroll.pack(side="right", fill="y")
+        self.output.pack(fill="both", expand=True)
         self.options = []
         ips = local_ip()
         for row, (title, values) in enumerate([
@@ -83,11 +99,31 @@ class Panel:
         self.canvas.grid(row=8, columnspan=2)
         self.preview = self.logo.subsample(3)
         self.reset_canvas()
-        self.status = ttk.Label(box, text="先用手机蓝牙连接设备，再生成二维码。", wraplength=300, foreground=gold)
+        self.state_text = tk.StringVar(value="先用手机蓝牙连接设备，再生成二维码。")
+        self.state_text.trace_add("write", lambda *_: self.log(self.state_text.get()))
+        self.status = ttk.Label(box, textvariable=self.state_text, wraplength=300, foreground=gold)
         self.status.grid(row=9, columnspan=2, pady=8)
-        ttk.Button(box, text="立即停止并断开", command=self.stop, style="Stop.TButton").grid(
-            row=10, columnspan=2, sticky="ew")
+        ttk.Button(self.root, text="立即停止并断开", command=self.stop, style="Stop.TButton").pack(
+            fill="x", padx=16, pady=(0, 12))
         self.root.bind("<Escape>", self.stop)
+
+    def clear_log(self):
+        self.output.configure(state="normal")
+        self.output.delete("1.0", "end")
+        self.output.configure(state="disabled")
+
+    def log(self, text):
+        """限制日志长度，用户回看时不抢滚动位置。"""
+        out = self.output
+        follow = out.yview()[1] >= .999
+        out.configure(state="normal")
+        out.insert("end", time.strftime("%H:%M:%S  "), "time")
+        out.insert("end", str(text).replace("\n", " ") + "\n")
+        if int(out.index("end-1c").split(".")[0]) > 1001:
+            out.delete("1.0", "2.0")
+        if follow:
+            out.see("end")
+        out.configure(state="disabled")
 
     def reset_canvas(self):
         """未扫码时展示共感徽标。"""
@@ -126,7 +162,7 @@ class Panel:
                     and 1 <= self.full <= 9999 and 1 <= self.cooldown <= 60):
                 raise ValueError("端口 1024–65535，幅度 1–100，伤害 1–9999，冷却 1–60 秒")
         except (KeyError, ValueError) as exc:
-            self.status.configure(text=f"设置无效：{exc}")
+            self.state_text.set(f"设置无效：{exc}")
             return
         for field in self.options:
             field.configure(state="disabled")
@@ -139,20 +175,21 @@ class Panel:
             async with DGLabWSServer(ip, port, heartbeat_interval=20) as server:
                 client = server.new_local_client()
                 self.draw(client.get_qrcode(f"ws://{ip}:{port}"))
-                self.status.configure(text="等待郊狼 App 扫码")
+                self.log(f"监听 {ip}:{port}，通道 {self.channel.name}，幅度上限 {self.cap}%，满幅伤害 {self.full}，冷却 {self.cooldown} 秒")
+                self.state_text.set("等待郊狼 App 扫码")
                 if await client.bind() != RetCode.SUCCESS:
                     raise RuntimeError("绑定失败")
                 self.client = client
                 self.reset_canvas()
                 self.arm.configure(state="normal")
-                self.status.configure(text="手机已绑定，联动未开启")
+                self.state_text.set("手机已绑定，联动未开启")
                 async for data in client.data_generator():
                     if data == RetCode.CLIENT_DISCONNECTED:
                         self.disarm()
                         break
-            self.status.configure(text="手机已断开")
+            self.state_text.set("手机已断开")
         except Exception as exc:
-            self.status.configure(text=f"连接失败：{exc}")
+            self.state_text.set(f"连接失败：{exc}")
         finally:
             self.disarm()
             self.client = self.task = None
@@ -171,11 +208,11 @@ class Panel:
     def switch(self):
         if self.active:
             self.disarm()
-            self.status.configure(text="联动已暂停")
+            self.state_text.set("联动已暂停")
         elif self.client and self.pending is None:
             self.active = True
             self.arm.configure(text="暂停联动")
-            self.status.configure(text="正在检查游戏宿主")
+            self.state_text.set("正在检查游戏宿主")
             self.request("on")
 
     def request(self, command):
@@ -186,7 +223,7 @@ class Panel:
         self.disarm()
         if self.task:
             self.task.cancel()
-        self.status.configure(text="已停止")
+        self.state_text.set("已停止")
 
     def close(self):
         self.stop()
@@ -199,8 +236,19 @@ class Panel:
         self.messages.put("close")
 
     async def handle(self, message):
+        if message.startswith("log "):
+            self.log(json.loads(message[4:]))
+            return
+        if message == "error":
+            self.active = False
+            self.stop()
+            self.state_text.set("观察异常，请查看日志并重新打开面板")
+            self.connect.configure(state="disabled")
+            self.failed = True
+            return
         if message == "close":
-            self.close()
+            if not self.failed:
+                self.close()
             return
         if message == "show":
             self.root.deiconify()
@@ -209,25 +257,29 @@ class Panel:
         started, self.pending = self.pending, None
         if not self.active or started is None:
             return
-        if message == "waiting":
+        if message in ("waiting", "failed"):
             self.disarm()
-            self.status.configure(text="游戏未就绪，请进入游戏后重新开启")
+            self.state_text.set("观察钩注册失败" if message == "failed" else "游戏未就绪，请进入游戏后重新开启")
         elif message == "ready":
             self.ready = True
-            self.status.configure(text="联动中 · 等待罪人受伤")
+            self.state_text.set("联动中 · 等待罪人受伤")
         elif message.isdecimal() and int(message):
             now = time.monotonic()
             hp = int(message)
-            if now - started > 1 or now - self.last < self.cooldown:
+            if now - started > 1:
+                self.log(f"跳过伤害 {hp}：查询耗时 {now-started:.2f} 秒，已过期")
+                return
+            if now - self.last < self.cooldown:
+                self.log(f"跳过伤害 {hp}：冷却剩余 {self.cooldown-now+self.last:.2f} 秒")
                 return
             frame = pulse(hp, self.cap, self.full)
             self.last = now
             try:
                 await asyncio.wait_for(self.client.add_pulses(self.channel, frame), 0.5)
-                self.status.configure(text=f"生命伤害 {hp} · 波形幅度 {frame[1][0]}%")
+                self.state_text.set(f"生命伤害 {hp} · 已发送至 {self.channel.name} 通道 · 幅度 {frame[1][0]}%")
             except Exception as exc:
                 self.stop()
-                self.status.configure(text=f"发送失败：{exc}")
+                self.state_text.set(f"发送失败：{exc}")
 
     async def run(self):
         threading.Thread(target=self.listen, daemon=True).start()

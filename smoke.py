@@ -22,7 +22,9 @@ async def test():
     damage = runpy.run_path("scr.py", init_globals={"ADDON_ARG": args})["damage"]
     enemy = dict(id=34, a=2, c=200)
     assert damage([enemy]) == 0
-    assert damage([enemy, dict(id=34, a=1, c=60)]) == 60
+    records = []
+    assert damage([enemy, dict(id=34, a=1, c=60)], records.append) == 60
+    assert any("不匹配" in line for line in records)
     panel = Panel()
     panel.root.withdraw()
     urls = []
@@ -40,6 +42,8 @@ async def test():
         while not panel.client:
             await asyncio.sleep(.02)
         panel.switch()
+        await panel.handle('log "命中 34"')
+        assert panel.pending and "命中 34" in panel.output.get("1.0", "end")
         await panel.handle("ready")
         panel.request("poll")
         await panel.handle("60")
@@ -47,6 +51,7 @@ async def test():
         assert "pulse-A" in message and "0a0a0500" in message.lower(), message
         panel.request("poll")
         await panel.handle("60")
+        assert "冷却剩余" in panel.output.get("1.0", "end")
         try:
             await asyncio.wait_for(phone.recv(), .15)
             raise AssertionError("冷却期间重复发送")

@@ -1,5 +1,6 @@
 """浮士德启动器入口：管理唯一面板及受伤观察钩。"""
 
+import json
 import subprocess
 import threading
 from pathlib import Path
@@ -11,52 +12,85 @@ STOP = threading.Event()
 panel = None
 
 
-def damage(events):
+def damage(events, log=lambda text: None):
     """按战斗实例查找罪人人格，同批命中只取最大生命伤害。"""
     hits = {}
     for event in events:
-        if event["id"] == 34 and event["c"] > 0:
+        if event["id"] != 34:
+            continue
+        log(f"命中 34｜实例={event.get('a')} 最终伤害={event.get('b')} "
+            f"生命伤害={event.get('c')} 来源={event.get('d')} 动作={event.get('e')} "
+            f"攻击者={event.get('f')} 时机={event.get('g')} 时钟={event.get('tick')}")
+        if event["c"] > 0:
             uid = event["a"]
             hits[uid] = max(hits.get(uid, 0), event["c"])
+        else:
+            log("跳过：生命伤害非正")
     battle = GAME.battle() if hits else None
     best = 0
     for unit in battle or ():
         uid = unit.id
-        if hits.get(uid, 0) <= best:
+        if uid not in hits:
             continue
-        sinner, number = divmod(unit.identity or 0, 100)
+        hp = hits.pop(uid)
+        identity = unit.identity or 0
+        sinner, number = divmod(identity, 100)
         if 101 <= sinner <= 112 and number and unit.id == uid:
-            best = hits[uid]
-            if best == max(hits.values()):
-                break
+            best = max(best, hp)
+            log(f"通过：实例 {uid} 人格 {identity}，该单位最大伤害 {hp}")
+        else:
+            log(f"跳过：实例 {uid} 人格 {identity} 不匹配或实例已变化")
+        if not hits:
+            break
+    for uid in hits:
+        log(f"跳过：战场未找到实例 {uid}")
+    if best:
+        log(f"本批选取最大生命伤害 {best}")
     return best
 
 
 def observe(proc):
     """只在用户明确开启后读取共享队列，停止时撤钩。"""
     active = False
+    def log(text):
+        proc.stdin.write("log " + json.dumps(text) + "\n")
+        proc.stdin.flush()
+
     try:
+        log("启动器入口已加载，WarpHook 命名空间已获取；开启联动后检查宿主")
         for line in proc.stdout:
             if STOP.is_set():
                 break
             if line.strip() == "off":
                 if active:
-                    GAME.clear_take_hp_damage()
+                    result = GAME.clear_take_hp_damage()
                     active = False
+                    log(f"撤销观察钩：{result}")
             elif line.strip() == "on" and not active:
+                log("检查 WarpHook 注入宿主就绪状态")
                 if not GAME.wait_ready(1):
                     proc.stdin.write("waiting\n")
                 else:
                     host = GAME.live().host()
-                    GAME.watch_take_hp_damage()
+                    log("宿主已就绪，注册 OnTryTakeHpDamage")
+                    result = GAME.watch_take_hp_damage()
+                    log(f"观察钩注册返回：{result}")
+                    if not result.get("ok"):
+                        proc.stdin.write("failed\n")
+                        proc.stdin.flush()
+                        continue
                     active = True
-                    host.events()
+                    log(f"清理历史事件 {len(host.events())} 条，开始监听事件 34")
                     proc.stdin.write("ready\n")
             elif line.strip() == "poll" and active:
-                proc.stdin.write(f"{damage(host.events())}\n")
+                proc.stdin.write(f"{damage(host.events(), log)}\n")
             proc.stdin.flush()
     except Exception as exc:
-        print(f"[罪人共感] 观察结束：{exc}")
+        print(f"[郊狼实验室] 观察结束：{exc}")
+        if proc.poll() is None:
+            log(f"观察异常：{exc}")
+            proc.stdin.write("error\n")
+            proc.stdin.flush()
     finally:
         if proc.poll() is None:
             proc.stdin.close()
@@ -77,7 +111,7 @@ def open_panel(*_):
         python = ROOT / ".venv/Scripts/python.exe"
         if not python.exists():
             import ctypes
-            ctypes.windll.user32.MessageBoxW(0, "请按 README 安装面板依赖。", "罪人共感", 0)
+            ctypes.windll.user32.MessageBoxW(0, "请按 README 安装面板依赖。", "郊狼实验室", 0)
             return
         panel = subprocess.Popen(
             [str(python), "-u", str(ROOT / "panel.py")],
@@ -97,5 +131,5 @@ def on_unload(*_):
 
 disabled = deleted = on_unload
 ADDON_ARG["AddonManager"].register_run_func(
-    ADDON_ARG["AddonName"], open_panel, "打开罪人共感连接与设置"
+    ADDON_ARG["AddonName"], open_panel, "打开郊狼实验室"
 )
