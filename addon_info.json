@@ -2,7 +2,7 @@
   "name": "郊狼实验室",
   "desc": "当罪人受伤的时候，根据伤害大小决定放电强度。需要通过蓝牙和手机APP连接你的郊狼设备。",
   "authors": {"FolkSkill": "https://space.bilibili.com/599331034"},
-  "version": "0.6.2",
+  "version": "0.7.0",
   "permanent": false,
   "requires": ["WarpHook"],
   "settings": {"enable": true}

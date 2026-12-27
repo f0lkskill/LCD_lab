@@ -7,7 +7,7 @@ import shutil
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parent
-FILES = ("scr.py", "panel.py", "transport.py", "vendor.zip", "icon.png",
+FILES = ("scr.py", "transport.py", "vendor.zip", "icon.png",
          "addon_info.json", "README.md", "LICENSE")
 
 
